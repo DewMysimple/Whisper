@@ -16,6 +16,7 @@ supersedes: null
 | 时间 | 类型 | 目标 | 状态 | 主题 | 日志 |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-19 | feature | - | archived | local-batch-and-mcp-delivery | [[日志/2026-12-19-本机批量转录与MCP自动化.md|本机批量转录与 MCP 自动化]] |
+| 2026-12-19 | test | - | archived | codex-natural-language-batch-acceptance | [[日志/2026-12-19-Codex自然语言批量转录验收.md|Codex 自然语言批量转录验收]] |
 | 2026-11-23 | ui | - | archived | intake-frame-and-launch-alignment | [[日志/2026-11-23-稳定媒体拖放外框并对齐转录操作.md|稳定媒体拖放外框并对齐转录操作]] |
 | 2026-11-23 | ui | - | archived | preflight-action-dock-layout | [[日志/2026-11-23-执行前清单操作区紧凑布局.md|执行前清单操作区紧凑布局]] |
 | 2026-11-23 | operations | - | archived | preflight-promote-standard-portable | [[日志/2026-11-23-Pre-flight标准便携版部署.md|Pre-flight 标准便携版部署]] |
