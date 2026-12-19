@@ -84,7 +84,7 @@ def verify_manifest(root: Path, manifest: Path) -> int:
         expected.add(name)
         if path.stat().st_size != row["size"] or sha256(path) != row["sha256"]:
             raise ValueError(f"Release file mismatch: {name}")
-    required = {"WhisperSubtitle.exe", "_internal/worker/whisper-subtitle-worker.exe"}
+    required = {"WhisperSubtitle.exe", "WhisperSubtitle-CLI.exe", "_internal/worker/whisper-subtitle-worker.exe"}
     if "modelIds" in payload:
         verify_selected_models(root, payload["modelIds"])
     else:

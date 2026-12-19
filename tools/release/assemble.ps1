@@ -30,6 +30,7 @@ $ApplicationRoot = Join-Path $DistRoot "WhisperSubtitle"
 $ArchivePath = Join-Path $DistRoot "WhisperSubtitle.zip"
 $ChecksumPath = Join-Path $DistRoot "WhisperSubtitle.sha256"
 $InstallerRoot = Join-Path $DistRoot "installer"
+$CliExe = Join-Path $StageRoot "WhisperSubtitle-CLI.exe"
 $WorkerExe = Join-Path $InternalStage "worker\whisper-subtitle-worker.exe"
 $DistributionStage = Join-Path $InternalStage "distribution"
 $PythonSbom = Join-Path $DistributionStage "sbom-python.cdx.json"
@@ -70,7 +71,7 @@ function Resolve-WebView2Installer([string]$Candidate) {
     return $resolved
 }
 
-foreach ($required in @($Python, $WorkerExe, $PythonSbom, (Join-Path $InternalStage "models\large-v3-turbo\model.bin"))) {
+foreach ($required in @($Python, $WorkerExe, $CliExe, $PythonSbom, (Join-Path $InternalStage "models\large-v3-turbo\model.bin"))) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Release stage is incomplete: $required" }
 }
 
@@ -108,7 +109,7 @@ try {
             Sort-Object FullName -Descending |
             Select-Object -First 1
         if (-not $SignTool) { throw "Windows SignTool was not found for the requested signed release" }
-        & $SignTool.FullName sign /sha1 $signing.certificateThumbprint /fd $signing.digestAlgorithm /tr $signing.timestampUrl /td sha256 $WorkerExe
+        & $SignTool.FullName sign /sha1 $signing.certificateThumbprint /fd $signing.digestAlgorithm /tr $signing.timestampUrl /td sha256 $WorkerExe $CliExe
         Assert-LastExitCode "frozen Worker code signing"
     }
 
@@ -136,9 +137,17 @@ try {
     $DesktopExe = Join-Path $RepositoryRoot "apps\desktop\src-tauri\target\release\whisper-subtitle-desktop.exe"
 
     New-Item -ItemType Directory -Force -Path $PortableStage | Out-Null
+    Copy-Item -LiteralPath $CliExe -Destination $PortableStage
     Copy-Item -LiteralPath $DesktopExe -Destination (Join-Path $PortableStage "WhisperSubtitle.exe")
     Copy-Item -LiteralPath $InternalStage -Destination (Join-Path $PortableStage "_internal") -Recurse
     Copy-Item -LiteralPath $UserGuideSource -Destination (Join-Path $PortableStage $UserGuideFileName)
+    $PortableCli = Join-Path $PortableStage "WhisperSubtitle-CLI.exe"
+    & $PortableCli check
+    Assert-LastExitCode "portable CLI dependency and model check"
+    & $PortableCli watch --help
+    Assert-LastExitCode "portable watch command"
+    & $Python "tools/release/check_portable_cli.py" $PortableCli
+    Assert-LastExitCode "portable MCP initialization and tools"
     $StagedManifest = Join-Path $PortableStage "_internal\release-manifest.json"
     & $Python "tools/release/generate_release_manifest.py" $PortableStage $StagedManifest --version $Version
     Assert-LastExitCode "portable release manifest"
@@ -154,7 +163,7 @@ try {
     }
     Move-Item -LiteralPath $PortableStage -Destination $ApplicationRoot
     $ApplicationManifest = Join-Path $ApplicationRoot "_internal\release-manifest.json"
-    $keyFiles = @((Join-Path $ApplicationRoot "WhisperSubtitle.exe"), $ApplicationManifest)
+    $keyFiles = @((Join-Path $ApplicationRoot "WhisperSubtitle.exe"), (Join-Path $ApplicationRoot "WhisperSubtitle-CLI.exe"), $ApplicationManifest)
     if ($IncludeArchive) {
         & $Python "tools/release/create_portable_archive.py" $ApplicationRoot $ArchivePath
         Assert-LastExitCode "portable ZIP archive"

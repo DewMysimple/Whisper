@@ -74,7 +74,7 @@ try {
     Assert-LastExitCode "project wheel build"
     $Wheels = @(Get-ChildItem -LiteralPath $WheelRoot -Filter "whisper_subtitle-$Version-*.whl")
     if ($Wheels.Count -ne 1) { throw "Expected exactly one project wheel, found $($Wheels.Count)" }
-    & $Python -m pip install --no-deps $Wheels[0].FullName
+    & $Python -m pip install $Wheels[0].FullName
     Assert-LastExitCode "project wheel install"
     if ($IncludeQwen) {
         $TorchRequirement = & $Python -c "import importlib.metadata as m; print(next(r.split(';')[0].strip() for r in m.requires('whisper_subtitle') if r.startswith('torch==')))"
@@ -116,6 +116,7 @@ try {
     & $Python -m cyclonedx_py environment --output-reproducible --spec-version 1.6 --output-format JSON --output-file (Join-Path $DistributionStage "sbom-python.cdx.json") --pyproject "pyproject.toml" $Python
     Assert-LastExitCode "CycloneDX SBOM generation"
     Copy-Item -LiteralPath "tools/release/README.md" -Destination (Join-Path $DistributionStage "README.md")
+    Move-Item -LiteralPath (Join-Path $WorkerSource "WhisperSubtitle-CLI.exe") -Destination $StageRoot
     Move-Item -LiteralPath $WorkerSource -Destination (Join-Path $InternalStage "worker")
     & $Python "tools/release/stage_models.py" @ModelArguments --destination (Join-Path $InternalStage "models")
     Assert-LastExitCode "offline model bundles"

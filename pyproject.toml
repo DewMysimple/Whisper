@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Local faster-whisper transcription desktop application"
 requires-python = ">=3.10"
 dependencies = [
+    "mcp==1.30.0",
     "faster-whisper>=1.0",
     # faster-whisper's decoder passes metadata_errors, removed by PyAV 19.
     "av>=11,<19",

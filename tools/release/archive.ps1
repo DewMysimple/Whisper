@@ -47,7 +47,7 @@ if ($ModelId) {
 if ($LASTEXITCODE -ne 0) { throw "Portable release verification failed" }
 & python (Join-Path $PSScriptRoot "create_portable_archive.py") $ArchiveRoot $Archive
 if ($LASTEXITCODE -ne 0) { throw "Portable archive creation failed" }
-$KeyFiles = if ($ModelId) { @($Archive) } else { @($Archive, (Join-Path $ApplicationRoot "WhisperSubtitle.exe"), $Manifest) }
+$KeyFiles = if ($ModelId) { @($Archive) } else { @($Archive, (Join-Path $ApplicationRoot "WhisperSubtitle.exe"), (Join-Path $ApplicationRoot "WhisperSubtitle-CLI.exe"), $Manifest) }
 $checksums = foreach ($file in $KeyFiles) {
     $hash = Get-Sha256 $file
     "$hash  $($file.Substring((Join-Path $RepositoryRoot 'dist').Length + 1))"

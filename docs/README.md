@@ -2,6 +2,9 @@
 
 ## 当前文档
 
+- [本机批量转录与 MCP](automation.md)
+- [Codex 课程整理模板](codex-course-notes.md)
+
 - [持续集成与真实 Windows/GPU 验收](development/continuous_integration.md)
 - [当前架构](architecture/current_architecture.md)
 - [ADR-0001：Tauri 2 + React/TypeScript + Python Worker 桌面架构](architecture/adr/0001-tauri-react-python-worker.md)

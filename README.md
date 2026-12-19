@@ -115,7 +115,13 @@ The same commands can be invoked without installing the console script:
 python -m whisper_subtitle transcribe "input.mp4" --preset en2
 ```
 
-The CLI keeps its compatibility layout: `Text`, `Markdown`, and `SRT` directories beside the input media. A custom `--output` directory and the optional `--desktop` output are available for workflows that need a separate export location.
+Legacy CLI calls can overwrite files and keep a source-side TXT copy. For protected folder batches use the portable console executable or the same flags with Python. Preview first, then remove `--dry-run`. Use `--resume` with the same settings after an interruption.
+
+```powershell
+.\dist\WhisperSubtitle\WhisperSubtitle-CLI.exe transcribe "D:\media" -o "D:\results" --format md,srt --preserve-tree --preset cn2 --skip-existing --dry-run
+```
+
+See the [automation guide](docs/automation.md) for foreground `watch`, local stdio `mcp`, output policies, permissions and troubleshooting.
 
 Desktop output offers **source** (beside each media file), **folders** (TXT/Markdown in `Text`, subtitles in `SRT`), or **custom** (directly in the chosen folder). Overwrite confirmation applies to old files on disk. Different media in one batch and queued/running tasks cannot reserve the same output, even with overwrite enabled; choose automatic renaming or a different destination. Automatic renaming avoids both existing files and reserved targets, using the same suffix across a media file's formats. Skip records skipped media without counting old files as generated output.
 
@@ -229,13 +235,15 @@ Local models, virtual environments, caches, generated build output, and local Ag
 
 ## 中文说明
 
+[本机批量转录指南](docs/automation.md)介绍便携 CLI、只读预演、断点恢复、目录监听与 Codex MCP 配置。[课程整理模板](docs/codex-course-notes.md)仅在获得正文授权后分段读取结果，由客户端另存笔记。
+
 WhisperSubtitle 是面向 Windows 11 x64 的本地离线字幕转录工具。它使用 Tauri 2 + React/TypeScript 构建桌面界面，使用常驻 Python Worker 调用 `faster-whisper`/CTranslate2 或 Qwen3-ASR/PyTorch 推理，并输出 TXT、Markdown 和带真实片段时间戳的 SRT。
 
-它不是在线网页服务：媒体文件和转录结果留在本机，生产桌面不启动 localhost 服务，也不依赖账号或后端。运行时需要本地 Whisper 模型；目标发布环境还需要兼容的 NVIDIA 驱动/GPU。
+程序在本机转录，生产桌面不启动 localhost 服务，也不依赖账号或后端。授权 AI 客户端读取结果时需另行确认其数据处理方式。运行时需要本地 Whisper 模型；目标发布环境还需要兼容的 NVIDIA 驱动/GPU。
 
 四种预设为：`cn` 中文标准、`cn2` 中文防幻觉、`en` 英文标准、`en2` 英文防幻觉。CLI、桌面界面和 Web 参数展示都从 `src/whisper_subtitle/domain/presets.py` 的同一注册表派生，避免界面参数与实际推理参数漂移。
 
-桌面提供模型与参数、硬件优化工作台，支持原有 Whisper 和本地 Qwen3-ASR 两档，默认仍为 Turbo。CLI 保留原目录布局；桌面可选“跟随／文件夹／自定义”。覆盖只允许替换磁盘旧文件，不能绕过批内或活跃任务的输出占用。Qwen 未提供 Whisper 解码质量指标，详情明确说明不适用，保留语言与术语核查信息。
+桌面提供模型与参数、硬件优化工作台，支持原有 Whisper 和本地 Qwen3-ASR 两档，默认仍为 Turbo。旧 CLI 保留原目录布局；桌面可选“跟随／文件夹／自定义”。覆盖只允许替换磁盘旧文件，不能绕过批内或活跃任务的输出占用。Qwen 未提供 Whisper 解码质量指标，详情明确说明不适用，保留语言与术语核查信息。
 
 开发者可以先运行 `python -m whisper_subtitle check` 检查依赖、CUDA 和模型路径，再使用 `corepack pnpm desktop:dev` 启动桌面开发环境。普通 CI 与真实 GPU／冻结 Worker／正式 EXE 验收分别执行，见[持续集成说明](docs/development/continuous_integration.md)。
 

@@ -83,7 +83,9 @@ class TranscriptionService:
         engine_loader: EngineLoader | None = None,
         cancelled: CancellationProbe | None = None,
         timing: Callable[[dict[str, Any]], None] | None = None,
+        output_writer: Callable[[Path, str], Path] | None = None,
     ) -> None:
+        self._output_writer = output_writer
         self._progress = progress or _ignore_progress
         self._configure_runtime = runtime_configurer or configure_runtime
         self._detect_hardware = hardware_detector or HardwareDetector().detect
@@ -437,6 +439,7 @@ class TranscriptionService:
             txt_content,
             markdown_content=markdown_content,
             srt_content=srt_content,
+            writer=self._output_writer,
         )
         output_seconds = time.monotonic() - output_started_at
         suffix = f" ({len(lines)} 句)" if show_line_count else ""

@@ -17,6 +17,9 @@ flowchart TD
     Infrastructure --> Domain
     Infrastructure --> Paths["paths.py"]
     Presentation --> Paths
+    CLI --> Automation["automation / watch / MCP stdio"]
+    Automation --> Cache["Worker ModelCache"]
+    Automation --> Application
     CLI --> Worker["persistent headless Worker"]
     Worker --> Protocol["protocol / desktop IPC v1"]
     Worker --> Application
@@ -69,6 +72,7 @@ src/whisper_subtitle/
 ├── resources/                 # 可安装包资源
 ├── bootstrap.py               # 模型缓存等进程配置
 ├── paths.py                   # 安装/便携路径解析
+├── automation/                # 显式批次策略、SQLite 清单、监听及 MCP stdio
 ├── cli.py                     # 统一命令入口
 └── __main__.py                # python -m 入口
 
@@ -90,7 +94,7 @@ apps/
 - apps/web 组件只依赖 typed `DesktopBridge`；Tauri adapter 集中封装白名单 command/event 与原生通知，bridge 之外禁止直接导入 `@tauri-apps/*`，组件不直接导入 Python 或任意 shell。
 - apps/desktop 的正式构建只加载本地静态 WebView 资源，CSP 的 `connect-src 'none'` 保持不变；开发态可从固定 loopback Vite 服务加载同一套 React UI。Rust 只开放精确桌面 command，不开放通用 shell 或生产网络权限。
 - apps/desktop 负责 Worker 进程和 Desktop IPC v1 校验，不实现 preset、转录、后处理或输出内容规则。
-- 桌面保存策略为跟随（`source`，直接写媒体目录）、文件夹（`folders`，TXT／Markdown → 媒体旁 `Text`，SRT → 媒体旁 `SRT`）和自定义（`custom`，全部直接写所选根目录）。只创建启用格式所需的目录；覆盖／跳过／重命名仍在任务执行前统一规划。IPC v1 保留旧 `compatibility` 与副本字段处理旧任务，CLI 输出规则不变。新 mode 需要配套 Host／Worker。
+- 桌面保存策略为跟随（`source`，直接写媒体目录）、文件夹（`folders`，TXT／Markdown → 媒体旁 `Text`，SRT → 媒体旁 `SRT`）和自定义（`custom`，全部直接写所选根目录）。只创建启用格式所需的目录；覆盖／跳过／重命名仍在任务执行前统一规划。IPC v1 保留旧 `compatibility` 与副本字段处理旧任务，旧 CLI 输出规则不变。新 mode 需要配套 Host／Worker。
 - preset 只描述业务参数和后处理策略，不绑定 Python 脚本文件。
 - 任何本地模型、虚拟环境和工作目录均通过 `AppPaths` 解析，不从源码层级反推项目根目录。
 
@@ -110,6 +114,8 @@ CLI 或 Desktop IPC 输入
   → output_store 原子写入
   → ProgressEvent / BatchResult
 ```
+
+自动化入口和桌面各自持有独立队列。自动化会话用进程内 Worker 缓存串行调用转录服务，复用有界探测子进程和原子写入。显式输出策略与逐格式清单只在自动化入口启用。MCP 通过 SDK 的 stdio 传输，沿用 Worker 的 Windows 管道读取函数，不接收 Desktop IPC 消息。详见[自动化指南](../automation.md)。
 
 CLI 和 Worker 共用同一 `TranscriptionService`；四个 preset 只改变注册表参数和后处理策略。`domain/presets.py` 是参数事实源，Web preset 选择和任务快照消费由 `tools/codegen/generate_preset_catalog.py` 生成的 TypeScript 投影。`domain/models.py` 是模型身份与能力事实源，`tools/codegen/generate_model_catalog.py` 将其投影到 Web TypeScript 和 Rust Host，并校验 IPC schema 中的模型枚举。当前开发源码提供“模型与参数”工作台，模型选择由本地清单检查，36 项推理参数按模型／preset 隔离保存。`domain/parameters.py` 生成 Web 类型与校验规则、参数默认投影和 IPC v1 参数定义，Host 读取内嵌 schema 校验，Worker 与 domain 共用归一化；显式覆盖才改变校准值。独立硬件优化工作台通过可选 execution 设置选择设备、GPU 编号、精度与 CPU 推理线程；省略字段保持既有自动默认。system.environment 返回 CTranslate2 实际能力，失败时保留原环境结果并给出 hardware_error。Worker 在提交时解析并检查显式选择，任务快照冻结参数、模型与实际 HardwareInfo；缓存只在模型与实际硬件配置一致时复用。`model.load`、`model.unload` 仅作为 Desktop IPC v1 冻结 Worker 兼容命令保留，当前 UI/bridge 不调用，且不再接受硬件偏好。
 
@@ -132,7 +138,7 @@ Web 工作台的事件归并位于 `apps/web/src/state/workspaceEvents.ts`，任
 - 解码诊断可用性读取模型注册表生成的后端能力。Qwen 的 v1 质量对象可保留真实语言／术语信息，数字占位不参与诊断统计或温度展示；旧 Qwen 历史同样处理。Whisper 实际评估的零值与没有诊断对象的记录保持不同语义。schema 的必需数字、额外字段限制和 IPC v1 均不变。
 - 普通 GitHub CI 编排现有无模型检查，真实 Windows 11／GPU／冻结 Worker／正式 EXE 验收单独执行，入口见 [持续集成说明](../development/continuous_integration.md)。
 - 默认桌面入口：安装版使用 Windows 快捷方式；完整便携版直接运行 `dist/WhisperSubtitle/WhisperSubtitle.exe`。Cargo `target/release/whisper-subtitle-desktop.exe` 仅是开发产物，VBS 启动层已退役。
-- 便携模式：成品根目录只暴露 `WhisperSubtitle.exe` 与使用说明，Worker、CUDA 运行时、直接模型快照和发布元数据统一位于 `_internal/`。
+- 便携模式：成品根目录提供 `WhisperSubtitle.exe`、`WhisperSubtitle-CLI.exe` 与使用说明，Worker、CUDA 运行时、直接模型快照和发布元数据统一位于 `_internal/`。
 - 安装模式：console script 为 `whisper-subtitle`，资源通过 `importlib.resources` 读取。
 - CUDA：CTranslate2 判断能力，NVML 提供元数据，`nvidia-cublas-cu12` 提供 Windows 原生运行时。
 - `contracts/desktop_ipc/v1/desktop_ipc.schema.json` 是桌面 IPC v1 的跨语言事实来源；Python 枚举、Worker 消息与 schema 由契约测试保持一致。

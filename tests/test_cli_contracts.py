@@ -67,6 +67,16 @@ def test_transcribe_forwards_preset_input_output_and_exit_code(
     assert observed["model_id"] == "large-v3-turbo"
 
 
+def test_legacy_missing_file_progress_and_exit(capsys, tmp_path):
+    path = str(tmp_path / "不存在.wav")
+    assert cli.main(["transcribe", path, "--progress", "jsonl"]) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "type": "progress", "stage": "input_invalid",
+        "message": f"❌ 错误: 输入路径不存在 {path}", "current": None,
+        "total": None, "preset_id": "en_v1", "input_path": path,
+    }
+
+
 def test_transcribe_omits_default_output_argument(monkeypatch):
     observed = {}
 

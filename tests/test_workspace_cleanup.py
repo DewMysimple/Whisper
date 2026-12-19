@@ -104,7 +104,7 @@ def test_workspace_cleanup_refuses_tracked_content(tmp_path: Path) -> None:
 
 def _portable_release(repository: Path) -> Path:
     root = repository / "dist" / "WhisperSubtitle"
-    for relative in ("WhisperSubtitle.exe", "_internal/worker/whisper-subtitle-worker.exe",
+    for relative in ("WhisperSubtitle.exe", "WhisperSubtitle-CLI.exe", "_internal/worker/whisper-subtitle-worker.exe",
                      "_internal/models/large-v3-turbo/model.bin"):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -180,7 +180,8 @@ def test_archive_command_builds_zip_on_demand_with_valid_checksums(tmp_path: Pat
     with zipfile.ZipFile(root.parent / "WhisperSubtitle.zip") as archive:
         assert archive.testzip() is None
         assert "WhisperSubtitle.exe" in archive.namelist()
-        assert len(archive.namelist()) == 4
+        assert "WhisperSubtitle-CLI.exe" in archive.namelist()
+        assert len(archive.namelist()) == 5
     for line in (root.parent / "WhisperSubtitle.sha256").read_text().splitlines():
         digest, name = line.split("  ", 1)
         assert hashlib.sha256((root.parent / name).read_bytes()).hexdigest() == digest

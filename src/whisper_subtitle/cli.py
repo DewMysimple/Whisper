@@ -21,7 +21,7 @@ def _configure_cli_encoding():
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
             try:
-                reconfigure(errors="replace")
+                reconfigure(encoding="utf-8", errors="replace")
             except (OSError, ValueError) as exc:
                 logger.warning(
                     "无法配置 CLI 标准流编码（%s）: %s",
@@ -33,19 +33,46 @@ def _build_parser():
     parser = argparse.ArgumentParser(prog="whisper-subtitle")
     subparsers = parser.add_subparsers(dest="command")
 
-    transcribe = subparsers.add_parser("transcribe", help="转录媒体文件或文件夹")
+    transcribe = subparsers.add_parser(
+        "transcribe", help="转录媒体文件或文件夹",
+        description="旧模式可能覆盖同名文件并保留源旁副本。指定 --format 等自动化选项后默认拒绝冲突。",
+        epilog="示例: transcribe 课程 -o 结果 --format md,srt --preserve-tree --preset cn2 --dry-run",
+    )
+    _batch_options(transcribe)
+    watch = subparsers.add_parser("watch", help="前台监听目录，等待媒体稳定后增量处理")
+    _batch_options(watch)
+    watch.add_argument("--stable-seconds", type=float, default=10, help="大小和修改时间稳定秒数")
+    watch.add_argument("--interval", type=float, default=2, help="轮询秒数")
+    mcp = subparsers.add_parser("mcp", help="启动本地 stdio MCP 服务")
+    mcp.add_argument("--input-root", required=True, help="允许读取的本地媒体目录")
+    mcp.add_argument("--output-root", required=True, help="允许写入的本地输出目录")
+    mcp.add_argument("--allow-text", action="store_true", help="允许经同意后分段读取已验证的转录结果")
+    mcp.add_argument("--timeout", type=float, default=86400, help="每个任务执行超时秒数")
+    transcribe.add_argument("--dry-run", action="store_true", help="只读预演，不加载模型")
+    transcribe.add_argument("--desktop", action="store_true", help="仅旧模式，另存桌面")
+    transcribe.add_argument("--report", choices=["json-v1"], help="将版本化清单写至 stdout，进度转 stderr")
+
+    subparsers.add_parser("check", help="运行环境自检")
+    worker = subparsers.add_parser("worker", help="启动无界面的常驻推理 Worker")
+    worker.add_argument("--model-idle-timeout", type=float, default=900, metavar="SECONDS",
+                        help="模型空闲释放秒数（默认: 900）")
+    return parser
+
+
+def _batch_options(transcribe):
     transcribe.add_argument("input", help="输入媒体文件或文件夹路径")
-    transcribe.add_argument("-o", "--output", default=".", help="输出目录")
+    transcribe.add_argument("-o", "--output", help="输出目录（自动化默认当前目录）")
+    transcribe.add_argument("--format", help="自动化输出 txt,md,srt 任意组合，默认 txt")
+    transcribe.add_argument("--preserve-tree", action="store_true", help="在指定输出根重建相对目录")
+    transcribe.add_argument("--skip-existing", action="store_true", help="跳过有效格式，只补缺项")
+    transcribe.add_argument("--on-conflict", choices=("fail", "skip", "auto_rename", "overwrite"),
+                            help="默认 fail，overwrite 仅覆盖已规划的磁盘旧文件")
+    transcribe.add_argument("--resume", action="store_true", help="恢复相同配置最近一次批次")
     transcribe.add_argument(
         "--preset",
         choices=CLI_ALIASES,
         default=DEFAULT_CLI_ALIAS,
         help="转录预设（默认: en）",
-    )
-    transcribe.add_argument(
-        "--desktop",
-        action="store_true",
-        help="额外保存到桌面 Whisper语音列表 并转 Markdown",
     )
     transcribe.add_argument(
         "--progress",
@@ -60,17 +87,6 @@ def _build_parser():
     transcribe.add_argument("--model", choices=SUPPORTED_MODEL_IDS, default=DEFAULT_MODEL_ID,
                             help="本地识别模型（默认: large-v3-turbo）")
 
-    subparsers.add_parser("check", help="运行环境自检")
-    worker = subparsers.add_parser("worker", help="启动无界面的常驻推理 Worker")
-    worker.add_argument(
-        "--model-idle-timeout",
-        type=float,
-        default=15 * 60.0,
-        metavar="SECONDS",
-        help="模型空闲释放秒数（默认: 900）",
-    )
-    return parser
-
 
 def _run_transcribe(args):
     from .domain.contracts import TranscriptionRequest
@@ -80,13 +96,21 @@ def _run_transcribe(args):
     request = TranscriptionRequest(
         input_path=Path(args.input),
         preset_id=preset.id,
-        output_dir=None if args.output == "." else Path(args.output),
+        output_dir=None if args.output in (None, ".") else Path(args.output),
         desktop=args.desktop,
     )
     previous_model_dir = os.environ.get(MODEL_DIR_ENV)
     if args.model_dir:
         os.environ[MODEL_DIR_ENV] = args.model_dir
     try:
+        if (args.format is not None or args.dry_run or args.preserve_tree or args.skip_existing
+                or args.resume or args.on_conflict or args.report):
+            from .automation.console import options, run
+            try:
+                automation_request = options(args)
+            except (ValueError, OSError) as exc:
+                _build_parser().error(str(exc))
+            return run(args, automation_request)
         return run_transcription_request(request, progress_format=args.progress, model_id=args.model)
     finally:
         if args.model_dir:
@@ -119,6 +143,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "transcribe":
         return _run_transcribe(args)
+    if args.command in ("watch", "mcp"):
+        try:
+            if args.command == "mcp":
+                from .automation.server import serve
+                return serve(args)
+            from .automation.watch import watch
+            return watch(args)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.command == "check":
         return _run_check()
     if args.command == "worker":

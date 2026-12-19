@@ -34,7 +34,7 @@ class JsonLinesProgressRenderer:
     """Render one machine-readable progress object per output line."""
 
     def __call__(self, event: ProgressEvent) -> None:
-        print(json.dumps(progress_event_payload(event), ensure_ascii=False))
+        print(json.dumps(progress_event_payload(event), ensure_ascii=False), flush=True)
 
 
 def progress_renderer(format_name: str):

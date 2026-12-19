@@ -6,6 +6,16 @@
 
 请保留整个 `WhisperSubtitle` 文件夹，不要只复制 EXE。`_internal` 中包含转录 Worker、CUDA 用户态依赖、离线模型和发布校验资料，缺少任何一部分都可能导致软件无法启动或无法转录。
 
+## 命令行与本地自动化
+
+在本目录的 PowerShell 中执行以下命令。请换成自己的路径，核对预演后去掉 `--dry-run`。中断后用原命令加 `--resume`。将 `transcribe` 换为 `watch` 并去掉预演参数可在前台监听，按 Ctrl+C 停止。
+
+```powershell
+.\WhisperSubtitle-CLI.exe transcribe "D:\待转录" -o "D:\转录结果" --preserve-tree --format md,srt --preset cn2 --skip-existing --dry-run
+```
+
+旧命令不加自动化选项时可能覆盖旧文件。使用 `mcp --help` 查看本地客户端权限设置。默认不提供正文。批次状态保存在 `%LOCALAPPDATA%\WhisperSubtitle\automation.sqlite3`。请避免桌面和自动化同时写入同一目录。
+
 ## 系统要求
 
 - Windows 11 x64

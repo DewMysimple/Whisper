@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -135,7 +135,7 @@ def _policy_directory(
     return None
 
 
-def _configured_plan(media: Path, policy: Mapping[str, object]) -> OutputPlan:
+def configured_plan(media: Path, policy: Mapping[str, object]) -> OutputPlan:
     mode = policy.get("mode")
     if mode not in {"compatibility", "custom", "source", "folders"}:
         raise ValueError(f"unsupported output mode: {mode!r}")
@@ -233,7 +233,7 @@ def _suffixed_path(path: Path | None, index: int) -> Path | None:
     return path.with_name(f"{path.stem} ({index}){path.suffix}")
 
 
-def _suffixed_plan(plan: OutputPlan, index: int) -> OutputPlan:
+def suffixed_plan(plan: OutputPlan, index: int) -> OutputPlan:
     return replace(
         plan,
         primary_txt=_suffixed_path(plan.primary_txt, index),
@@ -281,7 +281,7 @@ def select_configurable_outputs(
     skipped: list[OutputConflict] = []
     for value in media_paths:
         media_path = Path(value)
-        base = _configured_plan(media_path, policy)
+        base = configured_plan(media_path, policy)
         candidate = base
         index = 1
         while True:
@@ -313,7 +313,7 @@ def select_configurable_outputs(
                 candidate = None
                 break
             index += 1
-            candidate = _suffixed_plan(base, index)
+            candidate = suffixed_plan(base, index)
         if candidate is None:
             continue
         reserved.update(
@@ -347,7 +347,9 @@ def prepare_output_plan(plan: OutputPlan) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
 
 
-def atomic_write_text(path: Path | str, content: str) -> Path:
+def atomic_write_text(
+    path: Path | str, content: str, *, publish: Callable[[Path, Path], None] | None = None
+) -> Path:
     """Atomically replace a UTF-8 text file using a sibling temporary file."""
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -366,7 +368,7 @@ def atomic_write_text(path: Path | str, content: str) -> Path:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary_path, destination)
+        (publish or os.replace)(temporary_path, destination)
         temporary_path = None
         return destination
     finally:
@@ -389,6 +391,7 @@ def write_primary_outputs(
     *,
     markdown_content: str | None = None,
     srt_content: str | None = None,
+    writer: Callable[[Path, str], Path] | None = None,
 ) -> None:
     """Write configured transcript artifacts and an optional SRT artifact."""
     if not isinstance(txt_content, str):
@@ -407,7 +410,7 @@ def write_primary_outputs(
         if path is None:
             continue
         try:
-            atomic_write_text(path, content)
+            (writer or atomic_write_text)(path, content)
             completed.append(path)
         except OSError as exc:
             failures.append((path, str(exc)))

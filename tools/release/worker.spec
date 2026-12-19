@@ -11,6 +11,9 @@ RELEASE_TOOLS = PROJECT_ROOT / "tools" / "release"
 SOURCE_ROOT = PROJECT_ROOT / "src"
 
 datas = collect_data_files("whisper_subtitle")
+# jsonschema imports the RFC 3987 grammar when the build environment
+# includes its optional format validators (via the SBOM tooling).
+datas += collect_data_files("rfc3987_syntax", includes=["*.lark"])
 worker_build_stamp = os.environ.get("WHISPER_SUBTITLE_WORKER_BUILD_STAMP")
 if worker_build_stamp:
     datas.append((worker_build_stamp, "whisper_subtitle/worker"))
@@ -18,6 +21,7 @@ binaries = []
 # pynvml is imported dynamically by the performance sampler. PyInstaller cannot
 # discover that import from static analysis, so the frozen Worker must declare it.
 hiddenimports = ["pynvml"]
+hiddenimports += ["anyio._backends._asyncio"]
 bundle_qwen = os.environ.get("WHISPER_SUBTITLE_BUNDLE_QWEN") == "1"
 excludes = ["tkinter", "pytest", "torchvision", "torchaudio", "librosa", "numba", "scipy", "sklearn"]
 if bundle_qwen:
@@ -32,6 +36,7 @@ else:
     excludes += ["torch", "transformers"]
 
 for distribution in (
+    "mcp",
     "whisper_subtitle",
     "faster-whisper",
     "ctranslate2",
@@ -93,8 +98,16 @@ exe = EXE(
     entitlements_file=None,
     version=str(RELEASE_TOOLS / "windows_version_info.txt"),
 )
+# COLLECT owns the Worker's one runtime tree. Assembly moves the console
+# bootloader to the portable root, so give it the corresponding relative path.
+cli = EXE(
+    pyz, a.scripts, [("pyi-contents-directory _internal/worker/_internal", "", "OPTION")],
+    contents_directory=".", exclude_binaries=True, name="WhisperSubtitle-CLI",
+    console=True, upx=False, version=str(RELEASE_TOOLS / "windows_version_info.txt"),
+)
 coll = COLLECT(
     exe,
+    cli,
     a.binaries,
     a.datas,
     strip=False,

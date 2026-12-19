@@ -89,7 +89,8 @@ def _worker_logger(stream: TextIO) -> logging.Logger:
     return logger
 
 
-def _command_lines(stdin: TextIO):
+def command_lines(stdin: TextIO):
+    """Read UTF-8 stdio frames without blocking native library initialization."""
     if sys.platform != "win32":
         yield from stdin
         return
@@ -146,7 +147,7 @@ def _read_commands(
     logger: logging.Logger,
 ) -> None:
     try:
-        for raw_line in _command_lines(stdin):
+        for raw_line in command_lines(stdin):
             line = raw_line.rstrip("\r\n")
             try:
                 command = parse_protocol_line(line)

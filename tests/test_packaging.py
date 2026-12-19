@@ -105,6 +105,10 @@ def test_worker_bundle_is_onedir_and_release_has_no_legacy_gui_dependency():
     assert '[switch]$WhisperOnly' in build_script
     assert 'stage_models.py' in build_script
     assert 'hiddenimports = ["pynvml"]' in spec
+    assert 'collect_data_files("rfc3987_syntax", includes=["*.lark"])' in spec
+    assert 'pyi-contents-directory _internal/worker/_internal' in spec
+    assert 'name="WhisperSubtitle-CLI"' in spec
+    assert '"tools/release/check_portable_cli.py" $PortableCli' in finish_script
     assert "PyQt5" not in spec
     assert "Move-Item -LiteralPath $WorkerSource" in build_script
     assert "Copy-Item -LiteralPath $BuildEnv" not in build_script
@@ -172,6 +176,7 @@ def test_portable_zip_contains_folder_contents_without_an_extra_wrapper(tmp_path
     internal = source / "_internal" / "worker"
     internal.mkdir(parents=True)
     (source / "WhisperSubtitle.exe").write_bytes(b"desktop")
+    (source / "WhisperSubtitle-CLI.exe").write_bytes(b"cli")
     (source / "使用说明.md").write_text("说明", encoding="utf-8")
     (internal / "worker.exe").write_bytes(b"worker")
     output = tmp_path / "WhisperSubtitle.zip"
@@ -182,6 +187,7 @@ def test_portable_zip_contains_folder_contents_without_an_extra_wrapper(tmp_path
     with zipfile.ZipFile(output) as archive:
         assert set(archive.namelist()) == {
             "WhisperSubtitle.exe",
+            "WhisperSubtitle-CLI.exe",
             "使用说明.md",
             "_internal/worker/worker.exe",
         }
@@ -220,7 +226,7 @@ def test_release_manifest_verification_checks_complete_tree(tmp_path, monkeypatc
     root = tmp_path / "portable"
     manifest = root / "_internal/release-manifest.json"
     rows = []
-    for name in ("WhisperSubtitle.exe", "_internal/worker/whisper-subtitle-worker.exe",
+    for name in ("WhisperSubtitle.exe", "WhisperSubtitle-CLI.exe", "_internal/worker/whisper-subtitle-worker.exe",
                  "_internal/models/large-v3-turbo/model.bin"):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -239,7 +245,7 @@ def test_release_manifest_verification_checks_complete_tree(tmp_path, monkeypatc
     manifest.write_text(json.dumps({"schemaVersion": 1, "product": "WhisperSubtitle", "files": rows}))
     monkeypatch.chdir(tmp_path)
     if change == "unchanged":
-        assert module["verify_manifest"](Path("portable"), Path("portable/_internal/release-manifest.json")) == 4
+        assert module["verify_manifest"](Path("portable"), Path("portable/_internal/release-manifest.json")) == 5
     else:
         with pytest.raises((ValueError, FileNotFoundError)):
             module["verify_manifest"](root, manifest)
@@ -263,7 +269,7 @@ def _write_model_asset(model_root, model_id):
 
 
 def _write_portable_runtime(root):
-    for name in ("WhisperSubtitle.exe", "_internal/worker/whisper-subtitle-worker.exe",
+    for name in ("WhisperSubtitle.exe", "WhisperSubtitle-CLI.exe", "_internal/worker/whisper-subtitle-worker.exe",
                  "_internal/worker/_internal/shared.dll"):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)

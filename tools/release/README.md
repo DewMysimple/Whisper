@@ -73,6 +73,7 @@ With `-KeepBuild`, `tools/release/assemble.ps1` can reuse the prepared `build/re
 dist/
 ├── WhisperSubtitle/
 │   ├── WhisperSubtitle.exe
+│   ├── WhisperSubtitle-CLI.exe
 │   ├── 使用说明.md
 │   └── _internal/
 │       ├── worker/
@@ -87,7 +88,7 @@ dist/
 └── WhisperSubtitle.sha256
 ```
 
-Users launch only `WhisperSubtitle.exe`. The technical runtime is deliberately grouped under `_internal`; the EXE must not be separated from that directory. Neither the folder nor the ZIP needs Python, Node.js or Rust on the target machine.
+Launch `WhisperSubtitle.exe` for the desktop or `WhisperSubtitle-CLI.exe` for headless commands. Both frozen entry points share one runtime and model tree. The technical runtime is deliberately grouped under `_internal`; the EXE must not be separated from that directory. Neither the folder nor the ZIP needs Python, Node.js or Rust on the target machine.
 
 ## Optional offline installer
 
