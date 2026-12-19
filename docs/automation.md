@@ -38,6 +38,14 @@ $batch = @('transcribe','D:\待转录','--output','D:\转录结果','--preserve-
 
 ## 本机 Codex 配置
 
+### 已安装本地插件时
+
+在桌面输入框键入 `@Whisper`，从候选中选择带应用图标的 **WhisperSubtitle**。出现蓝色插件标签后，接着输入「扫描待转录目录，先告诉我文件数和总时长」或「将待转录目录批量转录为 Markdown 和 SRT，跳过已有结果」。只输入名称不会提交任务。
+
+个人插件 `whisper-subtitle@local` 由本机插件市场管理。用 `codex plugin list --marketplace local --json` 查看安装和启用状态。插件通过 Node.js 启动固定的便携 CLI，使用 `whisper_local` 提供八个工具。个人插件的配置和路径留在本机，其他机器仅下载便携版时可使用下方直连方式。避免同时启用两种连接。
+
+### 直接连接 MCP
+
 将下面一段放入本机 Codex 的 `config.toml`，替换路径，先确认输入目录存在并重新启动客户端。仅支持有权启动本机进程及访问这些目录的客户端，远程沙箱不会自动获得本机磁盘访问权限。
 
 ```toml
