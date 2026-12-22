@@ -166,6 +166,28 @@ def test_watch_stability_restart_retry_and_output_exclusion(case):
     assert len(session.cache.calls) == 4
 
 
+def test_watch_history_uses_profile_and_preserves_older_jobs(case):
+    from whisper_subtitle.automation.console import options
+    from whisper_subtitle.automation.watch import Watcher
+
+    request, session = case
+    args = ["watch", str(request.root), "-o", str(request.output),
+            "--format", "txt,md", "--preserve-tree", "--skip-existing"]
+    assert session.run(Batch(request, "watch")).summary()["counts"] == {"success": 2}
+    for profile in ("standard", "smart", "precision"):
+        parsed = cli._build_parser().parse_args([*args, "--recognition-profile", profile])
+        current = options(parsed)
+        assert current.profile.recognition_profile == profile
+        watcher = Watcher(current, session, stable=2)
+        try:
+            if profile == "standard":
+                assert len(watcher.finished) == len(watcher.history) == 2
+            else:
+                assert not watcher.finished and not watcher.history
+        finally:
+            watcher.close()
+
+
 def test_commit_before_ledger_ack_reconciles_without_inference(case, monkeypatch):
     from whisper_subtitle.automation.journal import Journal
 

@@ -12,7 +12,7 @@ from whisper_subtitle.protocol import CommandMessage, CommandMethod, ProtocolVal
 
 
 PUBLIC_OVERRIDES = {
-    "language": "zh",
+    "language": "zh", "recognition_profile": "precision",
     "initial_prompt": "术语\r\nWhisper", "hotwords": "本地 识别",
     "max_new_tokens": 256, "chunk_length": 20, "word_timestamps": True,
     "vad_filter": True, "vad_threshold": 0.6, "vad_neg_threshold": 0.3,
@@ -74,6 +74,9 @@ def test_every_public_control_reaches_engine_and_preserves_canonical_preset(monk
     {"task": "translate"}, {"max_new_tokens": 441}, {"chunk_length": 31},
     {"vad_filter": 1}, {"vad_threshold": -0.1}, {"speech_pad_ms": 1.5},
     {"initial_prompt": "bad\x00"}, {"hotwords": "x" * 4001},
+    {"recognition_profile": None}, {"recognition_profile": "stable_primary"},
+    {"recognition_profile": "Smart"}, {"recognition_profile": True},
+    {"recognition_profile": ["smart"]},
 ])
 def test_protocol_and_domain_reject_invalid_public_options(overrides):
     for model_id in SUPPORTED_MODEL_IDS:
@@ -102,3 +105,7 @@ def test_reused_engine_does_not_retain_previous_task_overrides(monkeypatch, pres
     assert [entry["word_timestamps"] for entry in captures] == [True, False]
     assert [entry["vad_parameters"]["speech_pad_ms"] for entry in captures] == [200, 600]
     assert [entry["hotwords"] for entry in captures] == ["本地 识别", None]
+    assert [entry["recognition_profile"] for entry in captures] == ["precision", "standard"]
+    original = get_preset_by_id(preset_id)
+    assert "recognition_profile" not in original.params
+    assert derive_preset(preset_id, {"recognition_profile": "standard"}) == original

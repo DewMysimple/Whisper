@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ..domain.models import DEFAULT_MODEL_ID, SUPPORTED_MODEL_IDS
+from ..domain.parameters import DEFAULT_RECOGNITION_PROFILE, normalize_parameter
 from ..domain.presets import derive_preset, get_preset_by_cli_alias
 from ..domain.subtitles import SubtitleOptions
 from ..infrastructure.media_files import SUPPORTED_MEDIA_EXTENSIONS, discover_media_files
@@ -90,6 +91,7 @@ class Request:
     model: str = DEFAULT_MODEL_ID
     preset: str = "en"
     subtitle_options: SubtitleOptions | None = None
+    recognition_profile: str = DEFAULT_RECOGNITION_PROFILE
     directory: bool = field(init=False)
 
     def __post_init__(self):
@@ -98,6 +100,7 @@ class Request:
                 or self.model not in SUPPORTED_MODEL_IDS):
             raise ValueError("输入、格式、冲突策略或模型无效")
         get_preset_by_cli_alias(self.preset)
+        normalize_parameter("recognition_profile", self.recognition_profile)
         if self.subtitle_options is not None:
             if "srt" not in self.formats:
                 raise ValueError("--subtitle-style 和 --subtitle-options 需要 --format 包含 srt")
@@ -115,11 +118,17 @@ class Request:
 
     @property
     def profile(self):
-        return derive_preset(get_preset_by_cli_alias(self.preset).id, {}, model_id=self.model)
+        return derive_preset(
+            get_preset_by_cli_alias(self.preset).id,
+            {"recognition_profile": self.recognition_profile},
+            model_id=self.model,
+        )
 
     def config(self):
         location = AppPaths.discover().model_location
         state = asdict(self)
+        # Store it only inside effective parameters, shared by resume and artifact reuse.
+        state.pop("recognition_profile")
         if self.subtitle_options is None:
             # Preserve exact journal identities for commands without a style.
             state.pop("subtitle_options")

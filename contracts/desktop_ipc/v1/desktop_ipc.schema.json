@@ -222,6 +222,14 @@
               "type": "null"
             }
           ]
+        },
+        "recognition_profile": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "smart",
+            "precision"
+          ]
         }
       }
     },

@@ -9,6 +9,7 @@ import { getPreset } from '../data/presets';
 import { supportsParameter, supportsLanguage } from '../data/models';
 
 export const DEFAULT_RECOGNITION_STRATEGY = 'stable_primary';
+export const DEFAULT_RECOGNITION_PROFILE = 'standard';
 
 export type ParameterProfileKey = `${ModelId}:${PresetId}`;
 export type ParameterProfiles = Partial<Record<ParameterProfileKey, Partial<EditableParameters>>>;
@@ -70,6 +71,7 @@ export function sanitizeProfileOverrides(
   for (const name of Object.keys(sanitized) as (keyof EditableParameters)[]) {
     if (
       !supportsParameter(modelId, name) ||
+      (name === 'recognition_profile' && sanitized[name] === DEFAULT_RECOGNITION_PROFILE) ||
       (name === 'language' && !supportsLanguage(modelId, sanitized[name]))
     )
       delete sanitized[name];

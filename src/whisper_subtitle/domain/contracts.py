@@ -8,6 +8,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from .parameters import DEFAULT_RECOGNITION_PROFILE, normalize_parameter
+
 
 RECOGNITION_STRATEGIES = frozenset(
     {"stable_primary"}
@@ -68,6 +70,10 @@ class Preset:
         return _thaw(self.params)
 
     @property
+    def recognition_profile(self) -> str:
+        return self.params.get("recognition_profile", DEFAULT_RECOGNITION_PROFILE)
+
+    @property
     def format_language(self) -> str:
         """Return the output formatting language without constraining recognition."""
         return "zh" if self.postprocess_strategy.startswith("chinese_") else "en"
@@ -82,6 +88,7 @@ class TranscriptionRequest:
     output_dir: Path | None = None
     desktop: bool = False
     recognition_strategy: str = "stable_primary"
+    recognition_profile: str = DEFAULT_RECOGNITION_PROFILE
 
     def __post_init__(self) -> None:
         _require_nonempty(self.preset_id, "preset_id")
@@ -92,6 +99,7 @@ class TranscriptionRequest:
             raise TypeError("desktop must be bool")
         if self.recognition_strategy not in RECOGNITION_STRATEGIES:
             raise ValueError("recognition_strategy is unsupported")
+        normalize_parameter("recognition_profile", self.recognition_profile)
 
 
 @dataclass(frozen=True, slots=True)

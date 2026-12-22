@@ -257,7 +257,8 @@ class Session:
             )
             preset = req.profile
             service.transcribe_file(
-                TranscriptionRequest(source, preset.id), engine, preset=preset, model_id=req.model,
+                TranscriptionRequest(source, preset.id, recognition_profile=preset.recognition_profile),
+                engine, preset=preset, model_id=req.model,
                 current=index, total=len(batch.items), output_plan=remaining,
                 subtitle_options=asdict(req.subtitle_options) if req.subtitle_options else None,
             )

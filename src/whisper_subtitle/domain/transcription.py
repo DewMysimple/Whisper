@@ -41,6 +41,14 @@ class InferenceTimings:
     context_windows: int = 0
     review_count: int = 0
     accepted_reviews: int = 0
+    boundary_reviews: int = 0
+    boundary_repairs: int = 0
+    boundary_failures: int = 0
+    term_candidates: int = 0
+    term_reviews: int = 0
+    dynamic_term_reviews: int = 0
+    term_repairs: int = 0
+    term_failures: int = 0
     overlap_removed_words: int = 0
     batch_calls: int = 0
     batch_sizes: dict[str, int] = field(default_factory=dict)
@@ -66,6 +74,14 @@ class InferenceTimings:
             "context_windows": self.context_windows,
             "review_count": self.review_count,
             "accepted_reviews": self.accepted_reviews,
+            "boundary_reviews": self.boundary_reviews,
+            "boundary_repairs": self.boundary_repairs,
+            "boundary_failures": self.boundary_failures,
+            "term_candidates": self.term_candidates,
+            "term_reviews": self.term_reviews,
+            "dynamic_term_reviews": self.dynamic_term_reviews,
+            "term_repairs": self.term_repairs,
+            "term_failures": self.term_failures,
             "overlap_removed_words": self.overlap_removed_words,
             "batch_calls": self.batch_calls,
             "batch_sizes": self.batch_sizes,

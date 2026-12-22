@@ -7,13 +7,14 @@ import importlib
 import logging
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain
 from typing import Any
 
 from ..domain.alignment import AlignmentError, aligned_words
 from ..domain.backend_parameters import QWEN_ALIGNMENT_LANGUAGES, QWEN_LANGUAGES, qwen_defaults
 from ..domain.models import MODELS_BY_ID
+from ..domain.parameters import DEFAULT_RECOGNITION_PROFILE, RECOGNITION_PROFILES
 from ..domain.window_context import prefer_review, recognition_prompt, reconcile_overlap, review_reason
 from ..domain.transcription import (
     InferenceTimings,
@@ -23,8 +24,10 @@ from ..domain.transcription import (
     TranscriptionInfo,
 )
 from ..paths import ModelLocation
-from .audio_chunks import SAMPLE_RATE, decode_media, retry_boundary, speech_windows
+from .audio_chunks import SAMPLE_RATE, decode_media, retry_boundary, retry_split, speech_windows
 from .qwen_batch import batch_capacity, window_groups
+from .qwen_boundary import BoundaryReview
+from .qwen_trace import WindowRecorder, window_recorder
 from ..domain.execution import HardwareInfo
 from .torch_hardware import load_torch
 
@@ -108,10 +111,14 @@ class QwenASREngine:
     def transcribe_cancellable(self, media_path: str, *, cancelled: Callable[[], bool] | None, **options: Any):
         self._check_cancelled(cancelled)
         params = qwen_defaults()
+        profile = options.pop("recognition_profile", DEFAULT_RECOGNITION_PROFILE)
+        if profile not in RECOGNITION_PROFILES:
+            raise ValueError("Qwen 不支持此识别策略")
         unknown = set(options) - params.keys()
         if unknown:
             raise ValueError(f"Qwen 不支持推理选项: {', '.join(sorted(unknown))}")
         params.update(options)
+        params["recognition_profile"] = profile
         if params["max_new_tokens"] is None:
             params["max_new_tokens"] = qwen_defaults()["max_new_tokens"]
         language = params["language"]
@@ -305,7 +312,31 @@ class QwenASREngine:
             samples=len(audio), prompt_length=len(explicit or ""),
             pending_alignment=params["word_timestamps"] and self._aligner is None,
         )
-        windows = self._speech_windows(audio, params, info)
+        profile = params.get("recognition_profile", DEFAULT_RECOGNITION_PROFILE)
+        precision = profile == "precision" and params["word_timestamps"]
+        terms = None
+        if precision or (profile == "smart" and params["word_timestamps"] and params.get("hotwords")):
+            from .qwen_terms import TermReview
+
+            terms = TermReview(params.get("hotwords"), precision=precision, timings=timings)
+        review_cuts = profile != DEFAULT_RECOGNITION_PROFILE and params["word_timestamps"]
+        recorder = window_recorder(for_review=review_cuts)
+        reviewer = BoundaryReview(timings, conflicts_only=not precision) if review_cuts else None
+        pending = None
+
+        def listen(start, end, prompt=None):
+            return self._listen_local(audio, start, end, params, cancelled, timings, prompt)
+
+        def finalize(window):
+            if terms is not None and window.resolved is not None:
+                revised = terms.inspect(window.resolved, listen)
+                self._check_cancelled(cancelled)
+                if revised is not window.resolved:
+                    window = replace(window, resolved=revised)
+            recorder.record(window)
+            return window.resolved
+
+        windows = self._speech_windows(audio, params, info, recorder)
         for group in window_groups(windows, capacity, adaptive=self._batch_size_override is None):
             self._check_cancelled(cancelled)
             first_prompt = self._window_prompt(audio, *group[0], params, previous, explicit)
@@ -336,6 +367,7 @@ class QwenASREngine:
                         timings.batch_prompt_retries += 1
                 for segment in self._window_segments(
                     audio, start, end, params, prompt, info, cancelled=cancelled, recognition=recognition,
+                    recorder=recorder,
                 ):
                     resolved = reconcile_overlap(previous, segment)
                     if timings and resolved is not segment:
@@ -343,8 +375,46 @@ class QwenASREngine:
                             len(resolved.words or ()) if resolved else 0
                         )
                     if resolved is not None:
+                        # Continue recognition from the original decoded context.
+                        # Local repairs only change the output and its word times.
                         previous = resolved
+                    if recorder is not None:
+                        window = recorder.observe(segment, resolved)
+                        if reviewer is not None and pending is not None:
+                            ready, window = reviewer.inspect(pending, window, listen)
+                            pending = None
+                            self._check_cancelled(cancelled)
+                            prior = finalize(ready)
+                            if prior is not None:
+                                yield prior
+                                self._check_cancelled(cancelled)
+                        if reviewer is not None and recorder.precedes_hard_cut(window.end):
+                            # Hold only a hard cut's left side. Pauses, VAD gaps,
+                            # and single-window files keep immediate delivery.
+                            pending = window
+                            continue
+                        resolved = finalize(window)
+                    if resolved is not None:
                         yield resolved
+
+    def _listen_local(self, audio, start, end, params, cancelled, timings, prompt):
+        """One local recognition and real alignment. No recursive retries."""
+        self._check_cancelled(cancelled)
+        chunk = audio[start:end]
+        with self._inference_threads():
+            text, _, code = self._recognize_chunk(
+                chunk, params, prompt, cancelled=cancelled, timings=timings,
+            )
+            self._check_cancelled(cancelled)
+            duration = (end - start) / SAMPLE_RATE
+            if (code not in QWEN_ALIGNMENT_LANGUAGES or (params["language"] and code != params["language"])
+                    or review_reason(text, duration)):
+                return None
+            offset = start / SAMPLE_RATE
+            with timings.measure("alignment") if timings else nullcontext():
+                words = self._align_chunk(chunk, text, offset=offset, duration=duration)
+            self._check_cancelled(cancelled)
+            return TranscribedSegment(offset, end / SAMPLE_RATE, text, words)
 
     @staticmethod
     def _has_context_audio(audio: Any, start: int, end: int) -> bool:
@@ -358,12 +428,14 @@ class QwenASREngine:
         return True
 
     @staticmethod
-    def _speech_windows(audio: Any, params: Mapping[str, Any], info: TranscriptionInfo) -> Iterator[tuple[int, int]]:
+    def _speech_windows(audio: Any, params: Mapping[str, Any], info: TranscriptionInfo,
+                        recorder: WindowRecorder | None = None) -> Iterator[tuple[int, int]]:
         windows = iter(speech_windows(
             audio, chunk_length=params["chunk_length"],
             vad_filter=params["vad_filter"], vad_parameters=params["vad_parameters"],
             # Reconcile a forced cut only when both windows have measured words.
             overlap_ms=240 if params["word_timestamps"] else 0,
+            on_cut=recorder.cut if recorder is not None else None,
         ))
         timings = info.inference_timings
         while True:
@@ -422,6 +494,7 @@ class QwenASREngine:
         prompt: str | None, info: TranscriptionInfo,
         *, cancelled: Callable[[], bool] | None = None, retry_depth: int = 0,
         recognition: tuple[str, str | None, str | None] | QwenTokenLimitError | None = None,
+        recorder: WindowRecorder | None = None,
     ) -> Iterator[TranscribedSegment]:
         """Split token-limited or invalidly aligned windows at original offsets."""
         self._check_cancelled(cancelled)
@@ -470,8 +543,10 @@ class QwenASREngine:
                     f"{exc}；音频 {start / SAMPLE_RATE:.3f}"
                     f"–{end / SAMPLE_RATE:.3f} 秒已达自动拆分重试下限，未输出截断内容"
                 ) from exc
-            midpoint = retry_boundary(audio, start, end, _MIN_RETRY_WINDOW_SAMPLES)
+            midpoint, kind = retry_split(audio, start, end, _MIN_RETRY_WINDOW_SAMPLES)
             token_limited = isinstance(exc, QwenTokenLimitError)
+            if recorder is not None:
+                recorder.retry(start, midpoint, kind, retry_depth + 1, "token" if token_limited else "alignment")
             if timings is not None:
                 if token_limited:
                     timings.token_retry_count += 1
@@ -491,7 +566,7 @@ class QwenASREngine:
         for child_start, child_end in ((start, midpoint), (midpoint, end)):
             yield from self._window_segments(
                 audio, child_start, child_end, params, prompt, info,
-                cancelled=cancelled, retry_depth=retry_depth + 1,
+                cancelled=cancelled, retry_depth=retry_depth + 1, recorder=recorder,
             )
 
     def close(self) -> None:

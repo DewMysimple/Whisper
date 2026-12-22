@@ -6,6 +6,7 @@ importance: high
 updated: 2026-12-22
 topic: python-transcription-core
 source_logs:
+  - "[[日志/2026-12-22-Qwen识别精度与参数校准]]"
   - "[[日志/2026-12-22-Qwen五阶段专项优化]]"
   - "[[日志/2026-12-22-Whisper更名与Qwen单引擎接管]]"
   - "[[日志/2026-11-11-Qwen触顶自动拆窗与双视频验收]]"
@@ -24,7 +25,9 @@ supersedes: null
 
 ## 职责
 
-- `domain/models.py` 定义两档 Qwen3-ASR 和共享 ForcedAligner。`domain/presets.py` 定义四预设，`domain/parameters.py` 约束 13 个参数。模型与预设变更分别运行 `tools/codegen/generate_model_catalog.py` 与 `generate_preset_catalog.py`。
+- `domain/boundary_review.py` 与 `domain/term_review.py` 分别核对跨窗和词表证据。只有开启词时间的智能、极致精度策略才通过 `infrastructure/qwen_boundary.py` 和 `qwen_terms.py` 进行这些额外复听。智能只复核明确的时间冲突、用户术语疑点。极致精度扩大至硬切漏字和文件内多次确认的动态词。动态词复听不使用提示。失败保留原文，取消向上传递。
+- `qwen_trace.py` 保留实际采样偏移、切点来源和重试信息。生产仅暂存复核所需邻窗。测试通过 `capture_windows` 采集可重算的原始和输出片段，勿记录到产品日志。热词和字幕完整词匹配共用 `domain/quality.py`，词典仅用本机 pypinyin。
+- `domain/models.py` 定义两档 Qwen3-ASR 和共享 ForcedAligner。`domain/presets.py` 定义四预设，`domain/parameters.py` 约束 14 个参数。模型与预设变更分别运行 `tools/codegen/generate_model_catalog.py` 与 `generate_preset_catalog.py`。
 - `application/transcribe.py` 只编排一次识别、后处理和输出。`domain/quality.py` 记录语言与热词审计，v1 兼容占位数字不能解释为评估。`domain/postprocess/` 保持纯文本规则。
 - `infrastructure/engines.py` 提供工厂，Qwen 适配器通过本机 Transformers 加载。设备由 PyTorch 解析，任务提交时冻结。模型和对齐器可复用，VAD 复用独立的 CPU 会话。VAD 首次导入及推理前后恢复 Torch 线程设置。
 - PyAV 直接解码单声道 16 kHz 音频，Silero 序列模型返回语音区间。默认 30 秒窗口、440 token。到达预算无 EOS 或对齐校验失败时，优先沿中点附近至少 80 毫秒的低能量停顿拆窗，无合适停顿则取中点。子窗至少一秒，最多五层。保留原始偏移与取消语义，重试耗尽时明确失败。

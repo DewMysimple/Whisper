@@ -3,3 +3,4 @@ av==17.0.0; python_version < "3.11"
 psutil==7.2.2
 nvidia-ml-py==13.610.43
 opencc==1.4.1
+pypinyin==0.55.0

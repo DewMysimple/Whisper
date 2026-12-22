@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopBridge } from '../bridge';
+import { MODEL_IDS, PRESET_IDS } from '../contracts/desktop';
 import { PARAMETER_GROUPS } from '../data/parameterPresentation';
-import { PARAMETER_RULES, isParameterValue } from './parameterValidation';
+import { PARAMETER_RULES, isParameters, isParameterValue } from './parameterValidation';
 import { useWorkspace } from './workspace';
 import { exportPreferences, importPreferences } from './persistence';
 import { preferencesFromState } from './workspacePersistence';
@@ -44,6 +45,53 @@ describe('model and parameter workbench', () => {
     expect(store().overrides).toEqual({ chunk_length: 8 });
     store().selectModel('qwen3-asr-0.6b');
     expect(store().overrides).toEqual({ hotwords: '本地术语' });
+  });
+
+  it('keeps every original Qwen preset unchanged after switching back to standard', () => {
+    const store = useWorkspace.getState;
+    for (const modelId of MODEL_IDS) {
+      store().selectModel(modelId);
+      for (const presetId of PRESET_IDS) {
+        store().selectProfile('transcript', presetId);
+        const original = JSON.stringify(store().parameters);
+        expect(store().parameters).not.toHaveProperty('recognition_profile');
+        expect(isParameters(store().parameters)).toBe(true);
+        store().setParameter('recognition_profile', 'precision');
+        expect(store().overrides).toEqual({ recognition_profile: 'precision' });
+        store().setParameter('recognition_profile', 'standard');
+        expect(JSON.stringify(store().parameters)).toBe(original);
+        expect(store().overrides).toEqual({});
+        expect(store().parameterProfiles).toEqual({});
+      }
+    }
+    expect(isParameters({ ...store().parameters, recognition_profile: 'stable_primary' })).toBe(
+      false,
+    );
+    expect(isParameters({ recognition_profile: 'smart' })).toBe(false);
+  });
+
+  it('round-trips recognition profiles by model and preset without changing the legacy strategy', () => {
+    const store = useWorkspace.getState;
+    store().setParameter('recognition_profile', 'smart');
+    store().selectModel('qwen3-asr-0.6b');
+    expect(store().overrides).toEqual({});
+    store().setParameter('recognition_profile', 'precision');
+    store().selectProfile('transcript', 'en_v1');
+    expect(store().overrides).toEqual({});
+    store().selectProfile('subtitle', 'cn2');
+    const restored = importPreferences(exportPreferences(preferencesFromState(store())));
+    expect(restored.parameters.recognition_profile).toBe('precision');
+    expect(restored.recognitionStrategy).toBe('stable_primary');
+    expect(restored.parameterProfiles).toEqual({
+      'qwen3-asr-1.7b:cn2': { recognition_profile: 'smart' },
+      'qwen3-asr-0.6b:cn2': { recognition_profile: 'precision' },
+    });
+    store().resetParameter();
+    expect(store().overrides).toEqual({});
+    store().selectModel('qwen3-asr-1.7b');
+    expect(store().parameters.recognition_profile).toBe('smart');
+    store().resetParameter('recognition_profile');
+    expect(store().parameterProfiles).toEqual({});
   });
 
   it('uses backend-specific hardware capabilities in the preview', async () => {
@@ -96,6 +144,7 @@ describe('model and parameter workbench', () => {
     store().setParameter('chunk_length', 24);
     store().setParameter('vad_threshold', 0.65);
     store().setParameter('max_new_tokens', 380);
+    store().setParameter('recognition_profile', 'smart');
     await store().startTask();
     expect(start).toHaveBeenCalledOnce();
     const submitted = start.mock.calls[0]![0];
@@ -103,7 +152,12 @@ describe('model and parameter workbench', () => {
       chunk_length: 24,
       vad_threshold: 0.65,
       max_new_tokens: 380,
+      recognition_profile: 'smart',
     });
+    store().setParameter('recognition_profile', 'standard');
+    expect(submitted.effectiveParameters.recognition_profile).toBe('smart');
+    expect(submitted.effectiveParameters.word_timestamps).toBe(false);
+    expect(submitted.recognitionStrategy).toBe('stable_primary');
     store().selectModel('qwen3-asr-0.6b');
     store().setParameter('vad_threshold', 0.8);
     expect(submitted.modelId).toBe('qwen3-asr-1.7b');
@@ -138,11 +192,15 @@ describe('model and parameter workbench', () => {
     });
     const store = useWorkspace.getState;
     store().setParameter('initial_prompt', '  中文\r\nWhisper  ');
+    store().setParameter('recognition_profile', 'precision');
     expect(store().parameters.initial_prompt).toBe('中文\nWhisper');
     store().selectProfile('subtitle', 'cn2');
     expect(store().parameters.word_timestamps).toBe(false);
     await store().startTask();
-    expect(start.mock.calls[0]![0].effectiveParameters.word_timestamps).toBe(true);
+    expect(start.mock.calls[0]![0].effectiveParameters).toMatchObject({
+      word_timestamps: true,
+      recognition_profile: 'precision',
+    });
     expect(store().parameters.word_timestamps).toBe(false);
   });
 });

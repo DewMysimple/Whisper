@@ -800,7 +800,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     );
     set({
       parameterProfiles,
-      overrides,
+      overrides: profileOverrides(parameterProfiles, state.selectedModelId, state.selectedPresetId),
       parameters: profileParameters(
         parameterProfiles,
         state.selectedModelId,

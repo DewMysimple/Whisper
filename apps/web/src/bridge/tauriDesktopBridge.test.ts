@@ -396,6 +396,23 @@ describe('TauriDesktopBridge', () => {
     bridge.dispose();
   });
 
+  it.each(['smart', 'precision'] as const)(
+    'forwards %s only as a parameter override',
+    async (profile) => {
+      const bridge = new TauriDesktopBridge();
+      const overrides = { recognition_profile: profile };
+      await bridge.startTranscription({
+        ...DRAFT,
+        overrides,
+        effectiveParameters: { ...DRAFT.effectiveParameters, ...overrides },
+      });
+      expect(native.invoke).toHaveBeenCalledWith('start_transcription', {
+        draft: expect.objectContaining({ recognitionStrategy: 'stable_primary', overrides }),
+      });
+      bridge.dispose();
+    },
+  );
+
   it('reads Windows clipboard text through the native clipboard capability', async () => {
     const bridge = new TauriDesktopBridge();
     await expect(bridge.readClipboardText()).resolves.toBe('"F:\\Media\\clipboard lesson.wav"');
@@ -431,6 +448,8 @@ describe('TauriDesktopBridge', () => {
       expect.objectContaining({
         draft: expect.objectContaining({
           modelId: 'qwen3-asr-1.7b',
+          overrides: {},
+          recognitionStrategy: 'stable_primary',
           output: expect.objectContaining({
             subtitle: {
               maxCharactersPerLine: 42,

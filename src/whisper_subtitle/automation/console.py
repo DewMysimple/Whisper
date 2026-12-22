@@ -21,6 +21,7 @@ def options(args, *, subtitle_options=None):
         tuple(s.strip() for s in (args.format if args.format is not None else "txt").split(",")),
         args.preserve_tree, "skip" if args.skip_existing else args.on_conflict or "fail",
         args.model, args.preset, subtitle_options=subtitle_options,
+        recognition_profile=args.recognition_profile,
     )
 
 

@@ -122,9 +122,20 @@ def test_different_repeat_counts_in_txt_and_srt_are_measured_separately():
     row = {"parameters": {"chunk_length": 30}, "subtitle_options": {}}
     sample = {"reference_text": "保存。保存。保存。",
               "reference_spans": [{"start": 29, "end": 31, "text": "保存"}]}
-    metrics = score_outputs(sample, row, "保存。", "1\n00:00:29,000 --> 00:00:31,000\n保存。保存。\n")
+    srt = "1\n00:00:29,000 --> 00:00:31,000\n保存。保存。\n"
+    metrics = score_outputs(sample, row, "保存。", srt)
     assert metrics["cer"] == 2/3 and metrics["srt_cer"] == 1/3
-    assert metrics["boundary_source"] == "nominal-grid"
+    assert metrics["nominal_grid_reference_count"] == 1
+    assert metrics["boundary_source"] == "unmeasured"
+    assert metrics["boundary_reference_count"] == 0
+    assert metrics["boundary_omission_count"] is None
+    assert score_outputs(sample, row, "保存。", srt, cuts=[28])["boundary_omission_count"] is None
+    actual = score_outputs(sample, row, "保存。", srt, cuts=[29.5])
+    assert actual["boundary_source"] == "actual-phrase"
+    assert actual["boundary_repeat_count"] == 1
+    sample["boundary_spans"] = sample["reference_spans"]
+    metrics = score_outputs(sample, row, "保存。", srt)
+    assert metrics["boundary_source"] == "annotated"
     assert metrics["boundary_reference_count"] == 1
     assert metrics["boundary_exact_match_count"] == 1
 

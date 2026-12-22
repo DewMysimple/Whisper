@@ -28,7 +28,7 @@ from whisper_subtitle.domain.presets import (  # noqa: E402
 from whisper_subtitle.domain.models import SUPPORTED_MODEL_IDS  # noqa: E402
 from whisper_subtitle.domain.parameters import (  # noqa: E402
     PARAMETER_RULES, SPECIAL_PARAMETERS, NULLABLE_PARAMETERS, TEXT_PARAMETERS,
-    ENGINE_DEFAULTS, VAD_PARAMETER_NAMES, parameter_schema,
+    ENGINE_DEFAULTS, RECOGNITION_PROFILES, VAD_PARAMETER_NAMES, parameter_schema,
 )
 
 
@@ -46,12 +46,16 @@ def ui_parameters(preset: Any, model_id: str) -> dict[str, Any]:
     for key, vad_name in VAD_PARAMETER_NAMES.items():
         if vad_name in effective["vad_parameters"]:
             values[key] = effective["vad_parameters"][vad_name]
-    return {key: values[key] for key in UI_PARAMETER_KEYS}
+    return {key: values[key] for key in UI_PARAMETER_KEYS if key != "recognition_profile" or key in values}
 
 
 def parameter_typescript() -> str:
     lines = ["export interface EditableParameters {"]
     for key in UI_PARAMETER_KEYS:
+        if key == "recognition_profile":
+            kind = " | ".join(json.dumps(value) for value in RECOGNITION_PROFILES)
+            lines.append(f"  {key}?: {kind};")
+            continue
         if key in TEXT_PARAMETERS or key == "language":
             kind = "string"
         else:

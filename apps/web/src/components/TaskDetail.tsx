@@ -2,7 +2,9 @@ import { FileText, FolderOpen, RotateCcw, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import type { TaskSnapshot } from '../contracts/desktop';
-import { getModelLabel, supportsDecodingDiagnostics } from '../data/models';
+import { getModelLabel, isModelId, supportsDecodingDiagnostics } from '../data/models';
+import { RECOGNITION_PROFILES } from '../data/parameterPresentation';
+import { DEFAULT_RECOGNITION_PROFILE } from '../state/parameterProfiles';
 import { getPreset, historicalTaskLabel } from '../data/presets';
 import { formatResolvedHardware } from '../state/hardware';
 import {
@@ -50,6 +52,12 @@ function TaskDetailContent({ task }: { task: TaskSnapshot }) {
   );
   const otherOutputs = outputs.filter((path) => !subtitles.includes(path));
   const parameters = task.draft?.effectiveParameters;
+  const profile =
+    parameters && isModelId(task.modelId)
+      ? RECOGNITION_PROFILES.find(
+          ({ id }) => id === (parameters.recognition_profile ?? DEFAULT_RECOGNITION_PROFILE),
+        )
+      : undefined;
   const resumable = canResumeTask(task);
   const qualityMedia = (task.mediaStates ?? []).filter(
     (media) => media.qualityDiagnostics !== undefined,
@@ -215,6 +223,16 @@ function TaskDetailContent({ task }: { task: TaskSnapshot }) {
 
         <section className="detail-section">
           <h3>生效参数</h3>
+          {profile && (
+            <p className="parameter-status-note">
+              识别策略 · {profile.label}
+              {profile.id !== DEFAULT_RECOGNITION_PROFILE &&
+              !parameters?.word_timestamps &&
+              !task.draft?.output.srtEnabled
+                ? ' · 未启用词级时间戳，仅常规识别'
+                : ''}
+            </p>
+          )}
           {typeof parameters?.hotwords === 'string' && parameters.hotwords.trim() ? (
             <p className="parameter-status-note">
               术语提示已启用 · {countHotwords(parameters.hotwords)} 个词条 ·

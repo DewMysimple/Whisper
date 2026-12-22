@@ -77,6 +77,32 @@ def test_legacy_missing_file_progress_and_exit(capsys, tmp_path):
     }
 
 
+@pytest.mark.parametrize("profile", [None, "standard", "smart", "precision"])
+def test_cli_profile_reaches_each_engine_call_without_switching_output_mode(tmp_path, monkeypatch, profile):
+    from tests.test_application_transcribe import FakeEngine
+    from whisper_subtitle.application.transcribe import TranscriptionService
+
+    for name in ("a.wav", "b.wav"):
+        (tmp_path / name).touch()
+    engine = FakeEngine()
+    monkeypatch.setattr(TranscriptionService, "_create_default_engine", lambda *args: engine)
+    flags = ["--recognition-profile", profile] if profile else []
+    assert cli.main(["transcribe", str(tmp_path), "--preset", "cn2", *flags]) == 0
+    assert len(engine.calls) == 2
+    for path, params in engine.calls:
+        assert (tmp_path / "Text" / path.with_suffix(".txt").name).is_file()
+        assert params.get("recognition_profile") == (profile if profile in ("smart", "precision") else None)
+        assert "recognition_strategy" not in params
+        assert params["word_timestamps"] is False
+
+
+@pytest.mark.parametrize("command", ["transcribe", "watch"])
+def test_cli_rejects_strategy_in_recognition_profile(command):
+    with pytest.raises(SystemExit) as error:
+        cli.main([command, "media.wav", "--recognition-profile", "stable_primary"])
+    assert error.value.code == 2
+
+
 def test_transcribe_omits_default_output_argument(monkeypatch):
     observed = {}
 

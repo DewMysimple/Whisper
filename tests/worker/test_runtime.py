@@ -236,6 +236,34 @@ def test_consecutive_tasks_reuse_one_model_and_keep_valid_lifecycles(tmp_path):
         )
 
 
+def test_queued_recognition_profile_follows_task_and_preserves_legacy_default(tmp_path):
+    events, loads = [], []
+    engine = FakeEngine()
+    profiles = ("precision", None, "smart", "standard")
+    ids = [f"task-{i}" for i in range(len(profiles))]
+    runtime = make_runtime(events, engine, loads, ids)
+    try:
+        for i, profile in enumerate(profiles):
+            media = make_media(tmp_path, f"file-{i}.wav")
+            overrides = {} if profile is None else {"recognition_profile": profile}
+            runtime.handle_command(start_command(f"req-{i}", media, overrides=overrides))
+        assert runtime.wait_until_idle()
+    finally:
+        assert runtime.close(timeout=3)
+
+    assert loads == ["qwen3-asr-1.7b"]
+    for task_id, profile, (_, options) in zip(ids, profiles, engine.calls, strict=True):
+        sequence = task_events(events, task_id)
+        validate_task_event_sequence(sequence)
+        queued = next(event.data for event in sequence if event.event is EventCode.TASK_QUEUED)
+        assert queued["recognition_strategy"] == "stable_primary"
+        assert "recognition_profile" not in queued
+        expected = None if profile in (None, "standard") else profile
+        assert queued["effective_parameters"].get("recognition_profile") == expected
+        assert options.get("recognition_profile") == expected
+    assert engine.calls[1][1] == engine.calls[3][1]
+
+
 @pytest.mark.parametrize("preset_id", ["cn2", "en_v2"])
 def test_anti_hallucination_preset_identity_survives_queue_and_output(
     tmp_path, preset_id

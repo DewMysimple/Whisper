@@ -40,6 +40,34 @@ it('resets the restore confirmation when switching or closing task details', asy
   expect(screen.queryByRole('dialog', { name: '载入历史转录配置' })).not.toBeInTheDocument();
 });
 
+it('shows the frozen recognition profile and explains when a task has no word timings', () => {
+  const task = useWorkspace.getState().tasks.find((item) => item.draft)!;
+  const draft = task.draft!;
+  const overrides = { recognition_profile: 'precision' } as const;
+  useWorkspace.setState({
+    tasks: [
+      {
+        ...task,
+        draft: {
+          ...draft,
+          overrides,
+          effectiveParameters: {
+            ...draft.effectiveParameters,
+            ...overrides,
+            word_timestamps: false,
+          },
+          output: { ...draft.output, srtEnabled: false },
+        },
+      },
+    ],
+    selectedTaskId: task.id,
+  });
+  render(<TaskDetail />);
+  expect(
+    screen.getByText('识别策略 · 极致精度 · 未启用词级时间戳，仅常规识别'),
+  ).toBeInTheDocument();
+});
+
 const cleanDiagnostics: RecognitionQualityDiagnostics = {
   detectedLanguage: 'zh',
   languageProbability: null,

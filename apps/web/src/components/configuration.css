@@ -266,7 +266,7 @@
     1px 0 0 var(--border),
     0 1px 0 var(--border);
 }
-/* Keep the VAD switch above its three pairs of dependent settings. */
+/* Keep the profile choices and VAD switch above their respective pairs of settings. */
 .config-parameter-grid > .config-field:first-child:nth-last-child(odd of .config-field) {
   grid-column: 1 / -1;
 }
@@ -282,7 +282,7 @@
   gap: 8px;
   min-height: 32px;
 }
-.config-field-heading label {
+.config-field-heading :is(label, strong) {
   flex: 1;
   font-weight: 600;
 }
@@ -337,6 +337,38 @@
   accent-color: var(--accent);
   width: 18px;
   height: 18px;
+}
+.config-recognition-profiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.config-recognition-profiles label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.config-recognition-profiles label:has(:checked) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.config-recognition-profiles input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.config-recognition-profiles small {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: max(12px, calc(var(--workspace-font-size) - 2px));
+  line-height: 1.5;
 }
 .project-glossary {
   grid-column: 1 / -1;
@@ -410,6 +442,7 @@
     padding: 18px;
   }
   .config-model-grid,
+  .config-recognition-profiles,
   .config-parameter-grid {
     grid-template-columns: minmax(0, 1fr);
   }

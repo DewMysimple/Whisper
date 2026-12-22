@@ -26,7 +26,7 @@ import psutil
 import pynvml
 
 from tests.benchmark.quality_metrics import (
-    boundary_metrics, compare_reports, mixed_text_metrics, srt_cues, subtitle_metrics,
+    actual_boundary_metrics, boundary_metrics, compare_reports, mixed_text_metrics, srt_cues, subtitle_metrics,
     term_metrics, text_metrics, timing_metrics,
 )
 from tests.benchmark.run_benchmark import process_tree_rss, gpu_process_memory
@@ -40,6 +40,7 @@ from whisper_subtitle.protocol import parse_protocol_line
 from whisper_subtitle.infrastructure.media_probe import probe_container
 
 ROOT = Path(__file__).resolve().parents[2]
+MEASUREMENT_VERSION = 3
 
 
 def digest(path: Path) -> str:
@@ -142,7 +143,7 @@ def worker_session(args, output):
             raise RuntimeError("Worker shutdown failed")
 
 
-def score_outputs(sample, row, text, subtitle):
+def score_outputs(sample, row, text, subtitle, *, cuts=None):
     """Score the two products independently. Never assume SRT equals TXT."""
     cues = srt_cues(subtitle)
     blocks = re.split(r"\n\s*\n", subtitle.strip()) if subtitle.strip() else []
@@ -150,16 +151,22 @@ def score_outputs(sample, row, text, subtitle):
         raise ValueError("Invalid or missing subtitle cues")
     spans = sample.get("reference_spans", [])
     seconds = row["parameters"]["chunk_length"]
-    boundaries = sample.get("boundary_spans", [
-        s for s in spans if (int(s["start"] // seconds) + 1) * seconds < s["end"]
-    ])
+    # The worker protocol need not expose internal cut times. A nominal grid
+    # can describe the corpus, but cannot establish which utterances were cut.
+    boundaries = sample.get("boundary_spans")
+    if cuts is None:
+        diagnostics = {**boundary_metrics(boundaries, cues),
+                       "boundary_source": "annotated" if boundaries is not None else "unmeasured"}
+    else:
+        diagnostics = actual_boundary_metrics(boundaries if boundaries is not None else spans, cues, cuts)
     reference = sample.get("reference_text")
     subtitle_text = " ".join(cue["text"] for cue in cues)
     return {
         **text_metrics(reference, text), **timing_metrics(spans, cues),
         **mixed_text_metrics(reference, text), **term_metrics(sample.get("reference_terms"), text),
-        **subtitle_metrics(subtitle, row["subtitle_options"]), **boundary_metrics(boundaries, cues),
-        "boundary_source": "annotated" if "boundary_spans" in sample else "nominal-grid",
+        **subtitle_metrics(subtitle, row["subtitle_options"]), **diagnostics,
+        "nominal_grid_reference_count": sum((int(s["start"] // seconds) + 1) * seconds < s["end"]
+                                            for s in spans),
         **{"srt_" + key: value for key, value in text_metrics(reference, subtitle_text).items()},
         "srt_mixed_error_rate": mixed_text_metrics(reference, subtitle_text)["mixed_error_rate"],
     }
@@ -270,7 +277,7 @@ def quality_failures(report: dict) -> list[str]:
                 or metrics.get("empty_omission") is not False or metrics.get("srt_empty_omission") is not False
                 or metrics.get("invalid_duration_count") != 0 or metrics.get("overlap_count") != 0
                 or not all(math.isfinite(v) for v in metrics.values() if isinstance(v, float))
-                or (report.get("measurement_version") == 2 and not complete_metrics(metrics))):
+                or (report.get("measurement_version") in (2, MEASUREMENT_VERSION) and not complete_metrics(metrics))):
             failures.append(f"{row['model_id']} / {row['sample_id']} failed completeness or timing checks")
     if "comparison" in report and (
         len(report["comparison"]) != len(report["results"])
@@ -292,12 +299,14 @@ def markdown(report: dict) -> str:
             metrics.get(k) for k in ("cer", "wer", "unexpected_text_units", "total_seconds", "peak_rss_mib"))]
         rows.append("| " + " | ".join("unmeasured" if v is None else f"{v:.4f}" if isinstance(v, float) else str(v) for v in values) + " |")
     rows.extend(["", "## Subtitle and recognition diagnostics", "",
-                 "| Sample | Model | Source | TXT mixed error | SRT mixed error | Term recall | Unmatched boundaries | Boundary omissions | Repeats | Short cues | Overlaps | RTF |",
-                 "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"])
+                 "Boundary counts flag local discrepancies only. A nominal grid is never scored.", "",
+                 "| Sample | Model | Source | TXT mixed error | SRT mixed error | Term recall | Boundary labels | Unmatched boundaries | Omission candidates | Repeats | Short cues | Overlaps | RTF |",
+                 "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"])
     for row in report["results"]:
         metrics = row.get("metrics", {})
         values = [row["sample_id"], row["model_id"], row.get("source_kind"), *(
-            metrics.get(k) for k in ("mixed_error_rate", "srt_mixed_error_rate", "term_hit_rate", "boundary_unmatched_rate",
+            metrics.get(k) for k in ("mixed_error_rate", "srt_mixed_error_rate", "term_hit_rate",
+                                     "boundary_source", "boundary_unmatched_rate",
                                      "boundary_omission_count",
                                      "boundary_repeat_count", "short_cue_rate", "overlap_count", "rtf"))]
         rows.append("| " + " | ".join("unmeasured" if v is None else f"{v:.4f}" if isinstance(v, float)
@@ -325,8 +334,8 @@ def main():
         parser.error("Duplicate models")
     baseline = json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline else None
     if baseline is not None and args.strict:
-        if baseline.get("measurement_version") != 2 or quality_failures(baseline):
-            parser.error("Strict comparison requires a complete version 2 baseline")
+        if baseline.get("measurement_version") != MEASUREMENT_VERSION or quality_failures(baseline):
+            parser.error(f"Strict comparison requires a complete version {MEASUREMENT_VERSION} baseline")
         expected = {(sample["id"], model) for sample in samples for model in args.models}
         keys = [(r["sample_id"], r["model_id"]) for r in baseline["results"]]
         if set(keys) != expected or len(keys) != len(expected):
@@ -347,7 +356,7 @@ def main():
                               "python": platform.python_version(), "platform": platform.platform(), "packages": packages},
               "model_fingerprints": {}, "worker_sha256": digest(args.worker_executable) if args.worker_executable else None,
               "results": []}
-    report["measurement_version"] = 2
+    report["measurement_version"] = MEASUREMENT_VERSION
     report["mode"] = "per-model" if args.reuse_worker else "cold"
     if args.worker_executable:
         sbom = args.worker_executable.resolve().parents[1] / "distribution/sbom-python.cdx.json"

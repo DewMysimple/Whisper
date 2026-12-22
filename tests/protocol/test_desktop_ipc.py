@@ -9,7 +9,7 @@ import pytest
 
 from whisper_subtitle.domain.contracts import ProgressEvent
 from whisper_subtitle.domain.presets import EDITABLE_PARAMETER_RULES
-from whisper_subtitle.domain.parameters import LANGUAGE_CODES, SPECIAL_PARAMETERS
+from whisper_subtitle.domain.parameters import LANGUAGE_CODES, RECOGNITION_PROFILES, SPECIAL_PARAMETERS
 from whisper_subtitle.presentation.console import progress_event_payload
 from whisper_subtitle.protocol import (
     PROTOCOL_SCHEMA_VERSION,
@@ -249,6 +249,39 @@ def test_schema_parameter_boundaries_match_worker_domain_validation():
     assert properties["language"]["anyOf"][0]["enum"] == list(LANGUAGE_CODES)
     assert properties["initial_prompt"]["anyOf"][0]["maxLength"] == 4000
     assert properties["hotwords"]["anyOf"][0]["maxLength"] == 4000
+    assert properties["recognition_profile"] == {
+        "type": "string", "enum": list(RECOGNITION_PROFILES),
+    }
+
+
+@pytest.mark.parametrize("profile", ["standard", "smart", "precision"])
+def test_v1_recognition_profile_is_an_optional_frozen_override_only(profile):
+    definitions = load_schema()["$defs"]
+    assert "recognition_profile" not in definitions["ParameterOverrides"].get("required", [])
+    assert "recognition_profile" not in definitions["TranscriptionStartParams"]["properties"]
+    assert "recognition_profile" not in definitions["TranscriptionProfile"]["properties"]
+    params = start_params(overrides={"recognition_profile": profile})
+    params["recognition_strategy"] = "stable_primary"
+    message = CommandMessage("req-profile", CommandMethod.TRANSCRIPTION_START, params)
+    params["profile"]["overrides"].clear()
+    parsed = parse_protocol_line(encode_protocol_message(message))
+    assert parsed.params["profile"]["overrides"] == {"recognition_profile": profile}
+    assert parsed.params["recognition_strategy"] == "stable_primary"
+    for location in (params, params["profile"]):
+        location["recognition_profile"] = profile
+        with pytest.raises(ProtocolValidationError):
+            CommandMessage("req-invalid", CommandMethod.TRANSCRIPTION_START, params)
+        del location["recognition_profile"]
+    params["recognition_strategy"] = profile
+    with pytest.raises(ProtocolValidationError, match="recognition_strategy"):
+        CommandMessage("req-invalid", CommandMethod.TRANSCRIPTION_START, params)
+
+
+@pytest.mark.parametrize("invalid", [None, False, 1, [], {}, "", " smart ", "Smart", "stable_primary"])
+def test_v1_rejects_invalid_recognition_profile_overrides(invalid):
+    params = start_params(overrides={"recognition_profile": invalid})
+    with pytest.raises(ProtocolValidationError, match="recognition_profile"):
+        CommandMessage("req-invalid", CommandMethod.TRANSCRIPTION_START, params)
 
 
 def test_schema_execution_boundaries_match_worker_domain_validation():

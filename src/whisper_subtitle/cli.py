@@ -14,6 +14,7 @@ from .domain.presets import (
 )
 from .paths import MODEL_DIR_ENV
 from .domain.models import DEFAULT_MODEL_ID, SUPPORTED_MODEL_IDS
+from .domain.parameters import DEFAULT_RECOGNITION_PROFILE, RECOGNITION_PROFILES
 from .domain.subtitle_styles import SUBTITLE_STYLE_IDS, subtitle_style
 
 
@@ -125,6 +126,10 @@ def _batch_options(transcribe):
     )
     transcribe.add_argument("--model", choices=SUPPORTED_MODEL_IDS, default=DEFAULT_MODEL_ID,
                             help=f"本地识别模型（默认: {DEFAULT_MODEL_ID}）")
+    transcribe.add_argument(
+        "--recognition-profile", choices=RECOGNITION_PROFILES, default=DEFAULT_RECOGNITION_PROFILE,
+        help="识别策略，默认 standard（标准），可选 smart（智能场景）或 precision（极致精度）。局部复听需要 SRT 词时间。",
+    )
 
 
 def _run_transcribe(args):
@@ -137,6 +142,7 @@ def _run_transcribe(args):
         preset_id=preset.id,
         output_dir=None if args.output in (None, ".") else Path(args.output),
         desktop=args.desktop,
+        recognition_profile=args.recognition_profile,
     )
     previous_model_dir = os.environ.get(MODEL_DIR_ENV)
     if args.model_dir:

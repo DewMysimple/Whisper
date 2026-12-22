@@ -6,6 +6,7 @@ importance: high
 updated: 2026-12-22
 topic: worker-desktop-ipc
 source_logs:
+  - "[[日志/2026-12-22-Qwen识别精度与参数校准]]"
   - "[[日志/2026-12-22-Qwen五阶段专项优化]]"
   - "[[日志/2026-12-22-Whisper更名与Qwen单引擎接管]]"
   - "[[日志/2026-11-22-渐进媒体导入与转录计时]]"
@@ -33,3 +34,5 @@ supersedes: null
 `system.environment` 可指定模型或使用空参数，在原环境结果上增加可选 hardware_capabilities；读取 PyTorch 设备与精度，NVML 仅作监控。能力探测失败返回 hardware_error，不改变原 available/errors。Rust `worker_host/option_validation.rs` 复用内嵌 schema 校验推理与执行设置，Python execution 校验与硬件解析分属 domain／infrastructure。
 
 - `subtitle.reflow` 接收本机绝对 SRT 路径与完整六个字幕参数，按原位置另存 `.reflow.srt`，后续自动编号，回执只含新路径。`subtitle.cache_clear` 无参数，回执只含清除数量。两者在 Worker 空闲时执行，不占用模型。沿用原 v1 严格启动能力清单，由配套 Host 按名调用。
+
+`ParameterOverrides.recognition_profile` 可选，策略枚举和缺省由 Python 生成。显式标准与旧任务等效。其余两项在派生预设、任务和缓存中保留各自参数，禁止与原顶层 `recognition_strategy=stable_primary` 混用。

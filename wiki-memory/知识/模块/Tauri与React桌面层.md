@@ -6,6 +6,7 @@ importance: high
 updated: 2026-12-22
 topic: tauri-react-desktop
 source_logs:
+  - "[[日志/2026-12-22-Qwen识别精度与参数校准]]"
   - "[[日志/2026-12-22-Qwen五阶段专项优化]]"
   - "[[日志/2026-11-23-稳定媒体拖放外框并对齐转录操作]]"
   - "[[日志/2026-11-23-执行前清单操作区紧凑布局]]"
@@ -105,3 +106,5 @@ supersedes: null
 硬件设置持久化为新 `executionOptions`，提交复制到 draft.execution；旧硬件字段继续丢弃。`state/executionOptions.ts` 读取 IPC schema 校验字段、解码 system.environment 的设备能力。模型／参数与硬件页复用连续分段卡、统一面板和紧凑标题，模型卡使用等宽网格／等高行；各页样式只维护在 configuration.css／hardware-optimization.css。
 
 - `ProjectGlossary` 在本机保存最多 50 份命名词表，仅显式合并的提示传给模型。`SubtitleStylePicker` 用投影的四个内置风格和自定义六字段排版。`SubtitleReflow` 在任务详情按原始 SRT 列出可另存的入口，新路径在当次详情显示，不改写历史任务。设置页可二次确认清除本机词缓存。
+
+识别与对齐区域的识别策略随模型与预设隔离保存。无词时间时显示复听限制。切回标准省略 `recognition_profile` 覆盖。新选项由 Python 目录投影，见 [[知识/模块/Worker与DesktopIPC]]。

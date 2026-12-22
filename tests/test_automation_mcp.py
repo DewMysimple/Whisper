@@ -26,10 +26,12 @@ def test_client(tmp_path):
     async def check():
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             await client.initialize()
-            assert {t.name for t in (await client.list_tools()).tools} == {
+            available = (await client.list_tools()).tools
+            assert {t.name for t in available} == {
                 "list_models", "scan_media", "transcribe", "batch_transcribe",
                 "get_status", "cancel_task", "get_results", "retry_failed",
             }
+            assert all("recognition_profile" not in t.inputSchema["properties"] for t in available)
 
             async def call(name, **kw):
                 response = await client.call_tool(name, kw)

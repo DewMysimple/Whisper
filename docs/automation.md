@@ -20,6 +20,12 @@ $batch = @('transcribe','D:\待转录','--output','D:\转录结果','--preserve-
 
 CLI、目录监听和 MCP 默认使用 `qwen3-asr-1.7b`。需要小模型时传 `--model qwen3-asr-0.6b`。两档均需本地 ForcedAligner。自动识别语言超出逐词对齐支持范围时，改用 `--format md,txt`。详见[模型能力](development/qwen_asr.md)和[升级指南](migration/legacy_entrypoints.md)。
 
+`transcribe` 和 `watch` 支持 `--recognition-profile standard|smart|precision`。默认标准与旧调用共用配置指纹。两种复听策略各有独立指纹，切换策略后请使用新的输出目录或明确冲突处理方式。需要局部复听时请包含 `srt`。仅生成文本且无词时间时跳过这些复听。MCP 继续沿用原默认行为。更多触发条件见[识别策略](development/qwen_asr.md#选择识别策略)。
+
+```powershell
+& $cli transcribe "D:\录音\采访.wav" -o "D:\字幕" --preset cn2 --format txt,srt --recognition-profile precision
+```
+
 指定 `--format`、`--preserve-tree`、`--skip-existing`、`--on-conflict`、`--dry-run`、`--resume` 或 `--report json-v1` 即进入自动化模式。
 
 - `--dry-run` 递归扫描，使用有超时的容器探测器，不建输出、数据库或持久任务，不加载权重。返回的预演 ID 仅用于本次报告。`duration_seconds` 为可探测时长之和，`unknown_duration` 单列。预演不锁定未来目标。

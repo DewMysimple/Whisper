@@ -48,7 +48,18 @@ def main() -> None:
     parser.add_argument("--worker-executable", type=Path)
     parser.add_argument("--cancel-qwen", action="store_true", help="Cancel three real Qwen tasks, then verify model reuse")
     parser.add_argument("--check-retry", action="store_true", help="Force both models to retry across a pause")
+    parser.add_argument("--profile-probes", nargs=2, type=Path, metavar=("PROJECT", "CUTS"),
+                        help="Validate optional recovery with the shared glossary and cut manifests")
     args = parser.parse_args()
+    probes = {}
+    if args.profile_probes:
+        from tests.benchmark.run_calibration import load_corpora, options
+        inputs = load_corpora(args.profile_probes)
+        for key, mode, counter in (("cn-internship", "smart", "term_repairs"),
+                                   ("cut-zh", "precision", "boundary_repairs")):
+            sample, media = inputs[key]
+            overrides = options(sample, {"glossary": True, "overrides": {"recognition_profile": mode}})
+            probes[media] = overrides, counter
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     # Three repetitions separated by 12 s silence exercise offsets beyond 30 s.
@@ -105,10 +116,17 @@ def main() -> None:
         if args.check_retry:
             cases.insert(3, ("qwen3-asr-1.7b", "cn", retry_media, True))
             cases.insert(5, ("qwen3-asr-0.6b", "cn", retry_media, True))
+        if probes:
+            # Insert into existing model runs without introducing another load.
+            for model in ("qwen3-asr-1.7b", "qwen3-asr-0.6b"):
+                i = next(i for i, case in enumerate(cases) if case[0] == model)
+                cases[i+1:i+1] = [(model, "cn", media, True) for media in probes]
         for number, (model, preset, media, srt) in enumerate(cases):
             request = f"backend-{number}"
             target = output / request
             overrides = {"vad_filter": False, "max_new_tokens": 23} if media == retry_media else {}
+            if media in probes:
+                overrides = probes[media][0]
             started = time.monotonic()
             send(request, "transcription.start", {
                 "model_id":model,
@@ -124,6 +142,9 @@ def main() -> None:
                 message = receive()
                 if message.get("event") == "task.queued" and message.get("request_id") == request:
                     task_id = message["task_id"]
+                    if media in probes:
+                        effective = message["data"]["effective_parameters"]
+                        assert effective["recognition_profile"] == overrides["recognition_profile"]
                 if task_id and message.get("task_id") == task_id and message.get("event") in {"task.completed", "task.failed", "task.cancelled"}:
                     assert message["event"] == "task.completed", message
                     assert message["data"]["success_count"] == 1 and message["data"]["failure_count"] == 0, "".join(stderr)[-4000:]
@@ -227,12 +248,16 @@ def main() -> None:
         reader.join(timeout=2)
         (output / "worker-stderr.log").write_text("".join(stderr), encoding="utf-8")
         (output / "events.json").write_text(json.dumps(observed, ensure_ascii=False, indent=2), encoding="utf-8")
-    if args.check_retry:
+    if args.check_retry or probes:
         timing = [json.loads(line.split("INFO timing ", 1)[1]) for line in stderr
                   if 'INFO timing {"stage":"transcription.file"' in line]
         retried = {(row["request_id"], row["model_id"]) for row in timing
                    if row["engine"]["token_retry_count"] > 0}
         for number, (model, _, media, _) in enumerate(cases):
+            if media in probes:
+                counter = probes[media][1]
+                rows = [r for r in timing if r["request_id"] == f"backend-{number}" and r["model_id"] == model]
+                assert len(rows) == 1 and rows[0]["engine"][counter] == 1, (model, counter, rows)
             if media == retry_media:
                 assert (f"backend-{number}", model) in retried, f"Expected a real generation retry for {model}"
     (output / "backend-validation.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -195,3 +195,30 @@ def test_suite_isolates_pairs_and_never_reports_a_failed_child_as_complete(tmp_p
     assert report["status"] == ("failed" if fail else "completed")
     assert len(report["results"]) == len(launches) - int(fail)
     assert report["results"][0]["input_sha256"] == runner.digest(inputs[0])
+
+
+@pytest.mark.parametrize("blocked", [2, 10])
+def test_busy_windows_report_keeps_previous_snapshot(monkeypatch, tmp_path, blocked):
+    destination = tmp_path / "results.json"
+    runner.write_json(destination, {"status": "before"})
+    waits = []
+    original = type(destination).replace
+    monkeypatch.setattr(runner, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(runner, "time", SimpleNamespace(sleep=waits.append))
+
+    def replace(source, target):
+        assert json.loads(destination.read_text(encoding="utf8"))["status"] == "before"
+        if len(waits) < blocked:
+            raise PermissionError("busy")
+        return original(source, target)
+
+    monkeypatch.setattr(type(destination), "replace", replace)
+    if blocked < 6:
+        runner.write_json(destination, {"status": "after"})
+        assert json.loads(destination.read_text(encoding="utf8"))["status"] == "after"
+        assert len(waits) == blocked
+    else:
+        with pytest.raises(PermissionError):
+            runner.write_json(destination, {"status": "after"})
+        assert json.loads(destination.read_text(encoding="utf8"))["status"] == "before"
+        assert len(waits) == 5

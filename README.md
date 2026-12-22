@@ -29,6 +29,8 @@ Whisper creates TXT, Markdown and SRT files from local audio or video on Windows
 | `en` | English standard | Standard English formatting |
 | `en2` | English anti-hallucination | English formatting with trailing repetition cleanup |
 
+The recognition profile defaults to `standard`. Select `smart` to check strong timing conflicts and suspected glossary errors, or `precision` to also review possible omissions and terms repeated across the file. These checks use aligned words. SRT enables alignment automatically. See [measurements and limits](docs/development/qwen_calibration.md).
+
 The default CLI preset is `en`. All four presets use automatic speech language detection. They control formatting and cleanup. Translation is unavailable. Desktop preset selection and Worker requests are derived from the same Python registry in `src/whisper_subtitle/domain/presets.py`. Supported model identities are maintained separately in `src/whisper_subtitle/domain/models.py` and projected into TypeScript and Rust by `tools/codegen/generate_model_catalog.py`. The desktop model/parameter workbench offers the settings supported by the selected backend, saved independently for each model/preset. Local model validation and frozen task snapshots remain enforced. See [Qwen setup and capabilities](docs/development/qwen_asr.md).
 
 ## Architecture
@@ -225,6 +227,8 @@ Whisper 面向 Windows 11 x64，在本机将音视频转成 TXT、Markdown 和 S
 四种预设为 `cn` 中文标准、`cn2` 中文防幻觉、`en` 英文标准和 `en2` 英文防幻觉。各预设默认自动识别语言，区别在于后处理和排版。桌面可选“跟随／文件夹／自定义”。覆盖只允许替换磁盘旧文件，不能绕过批内或活跃任务的输出占用。
 
 升级前请阅读[迁移指南](docs/migration/legacy_entrypoints.md)。旧模型已下线，旧任务不会自动切换模型重跑。安装了本机 Codex 插件后，输入 `@Whisper` 并选中带应用图标的候选项，即可要求扫描目录或转录文件。向外部 AI 客户端提供转录正文前，请核对其数据处理方式。
+
+在「模型与参数 → 参数调节 → 识别与对齐」选择识别策略。默认使用标准。智能场景按需复核切窗冲突和术语，极致精度额外检查漏字和文件内重复出现的专名。复听需要真实词时间，选择 SRT 会自动开启。详见[校准方法与实测](docs/development/qwen_calibration.md)。
 
 字幕工作台可选标准、影视、课程、短视频和自定义风格。在任务详情中点「字幕重排 → 重排并另存」可复用本机词时间缓存。原稿须保留在原位置且未编辑。缓存为本机明文，七天有效，设置页可清理，也可用 `WHISPER_SUBTITLE_CACHE_DIR=off` 停用。见[中文使用说明](tools/release/user_guide.zh-CN.md)。
 

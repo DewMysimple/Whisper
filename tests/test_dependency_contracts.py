@@ -20,7 +20,7 @@ REMOVED = {"faster_whisper", "ctranslate2", "torchaudio", "torchvision"}
 def test_offline_runtime_is_complete_and_has_no_retired_engines():
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     dependencies = project["dependencies"]
-    for package in ("torch", "transformers", "silero-vad", "onnxruntime", "av", "numpy"):
+    for package in ("torch", "transformers", "silero-vad", "onnxruntime", "av", "numpy", "pypinyin"):
         assert any(dep.startswith((package + "==", package + ">=")) for dep in dependencies)
     assert not any(package in str(project) for package in ("faster-whisper", "ctranslate2", "nvidia-cublas-cu12"))
 

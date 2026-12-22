@@ -87,6 +87,7 @@ def execute_task(runtime: "WorkerRuntime", task: WorkerTask) -> None:
                     media_path,
                     task.preset.id,
                     recognition_strategy=task.recognition_strategy,
+                    recognition_profile=task.preset.recognition_profile,
                 )
                 try:
                     result = service.transcribe_file(

@@ -37,7 +37,7 @@ SRT 使用本地 ForcedAligner 0.6B。语言范围与触顶重试规则见[本�
 
 ## 回归验收
 
-先用 `python -m pytest -q` 验证四预设、13 项参数及逐词时间轴。真实 CUDA 基准从已安装项目的环境运行，使用独立输出路径避免改写基线。
+先用 `python -m pytest -q` 验证四预设、14 项参数及逐词时间轴。真实 CUDA 基准从已安装项目的环境运行，使用独立输出路径避免改写基线。
 
 ```powershell
 python -m tests.benchmark.run_benchmark --output tests/benchmark/runs/qwen-candidate.json

@@ -1378,6 +1378,63 @@ mod tests {
     }
 
     #[test]
+    fn recognition_profile_is_optional_and_frozen_only_in_v1_overrides() {
+        let mut legacy = serde_json::to_value(valid_draft()).expect("serialize draft");
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("recognitionStrategy");
+        let draft: StartDraft = serde_json::from_value(legacy.clone()).expect("legacy draft");
+        validate_start_draft(&draft).expect("valid legacy draft");
+        let params = draft_to_protocol_params(draft);
+        assert_eq!(params["profile"]["overrides"], json!({}));
+        assert_eq!(params["recognition_strategy"], "stable_primary");
+
+        for model in super::SUPPORTED_MODEL_IDS {
+            for profile in ["standard", "smart", "precision"] {
+                let mut bridge = legacy.clone();
+                bridge["modelId"] = json!(model);
+                let overrides = json!({"recognition_profile": profile, "speech_pad_ms": 400});
+                bridge["overrides"] = overrides.clone();
+                let draft: StartDraft = serde_json::from_value(bridge).expect("profile draft");
+                validate_start_draft(&draft).expect("valid profile override");
+                let params = draft_to_protocol_params(draft);
+                assert_eq!(params["profile"]["overrides"], overrides);
+                assert_eq!(params["recognition_strategy"], "stable_primary");
+                assert!(params.get("recognition_profile").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_or_misplaced_recognition_profiles_before_dispatch() {
+        for value in [
+            json!(null),
+            json!(false),
+            json!(1),
+            json!([]),
+            json!({}),
+            json!(""),
+            json!(" smart "),
+            json!("Precision"),
+            json!("stable_primary"),
+        ] {
+            let mut draft = valid_draft();
+            draft.overrides.insert("recognition_profile".into(), value);
+            let error = validate_start_draft(&draft).expect_err("invalid recognition profile");
+            assert_eq!(error.code, "request.invalid");
+        }
+        let mut draft = valid_draft();
+        draft.recognition_strategy = "precision".into();
+        assert!(validate_start_draft(&draft).is_err());
+        for name in ["recognitionProfile", "recognition_profile"] {
+            let mut bridge = serde_json::to_value(valid_draft()).expect("serialize draft");
+            bridge[name] = json!("precision");
+            assert!(serde_json::from_value::<StartDraft>(bridge).is_err());
+        }
+    }
+
+    #[test]
     fn rejects_translation_for_all_presets_and_invalid_prompt_text() {
         let mut translated = valid_draft();
         translated.base_preset_id = "cn2".to_owned();

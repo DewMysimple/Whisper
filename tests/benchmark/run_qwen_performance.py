@@ -51,11 +51,20 @@ from whisper_subtitle.infrastructure.output_store import OutputPlan
 def write_json(path: Path, value: dict):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf8")
-    temporary.replace(path)
+    # Windows readers can briefly block replacement while monitoring a run.
+    # Keep the previous complete JSON visible until the rename succeeds.
+    for attempt in range(6):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:
+            if attempt == 5 or os.name != "nt":
+                raise
+            time.sleep(.05 * (2 ** attempt))
 
 
 def environment() -> dict:
-    packages = ("torch", "transformers", "av", "numpy", "silero-vad", "onnxruntime", "opencc")
+    packages = ("torch", "transformers", "av", "numpy", "silero-vad", "onnxruntime", "opencc", "pypinyin")
     return {
         "python": platform.python_version(), "platform": platform.platform(),
         "cpu": platform.processor(), "logical_cores": psutil.cpu_count(),
@@ -139,7 +148,8 @@ def run_file(engine, media, preset, directory, srt, cuda, index):
                       primary_srt=directory / "result.srt" if srt else None)
     with measure(cuda, index) as run:
         TranscriptionService(timing=timing.update).transcribe_file(
-            TranscriptionRequest(media, preset.id), engine, preset=preset,
+            TranscriptionRequest(media, preset.id, recognition_profile=preset.recognition_profile),
+            engine, preset=preset,
             output_plan=plan, model_id=engine.model_name,
         )
     duration = timing["media_seconds"]

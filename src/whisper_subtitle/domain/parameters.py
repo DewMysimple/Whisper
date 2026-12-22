@@ -31,9 +31,11 @@ VAD_PARAMETER_NAMES = {
     "max_speech_duration_s": "max_speech_duration_s",
     "speech_pad_ms": "speech_pad_ms",
 }
+DEFAULT_RECOGNITION_PROFILE = "standard"
+RECOGNITION_PROFILES = (DEFAULT_RECOGNITION_PROFILE, "smart", "precision")
 TEXT_PARAMETERS = frozenset({"initial_prompt", "hotwords"})
-SPECIAL_PARAMETERS = TEXT_PARAMETERS | {"language"}
-NULLABLE_PARAMETERS = SPECIAL_PARAMETERS | {"vad_neg_threshold", "max_new_tokens"}
+SPECIAL_PARAMETERS = TEXT_PARAMETERS | {"language", "recognition_profile"}
+NULLABLE_PARAMETERS = TEXT_PARAMETERS | {"language", "vad_neg_threshold", "max_new_tokens"}
 LANGUAGE_NAMES = dict(zip(
     "zh en yue ar de fr es pt id it ko ru th vi ja tr hi ms nl sv da fi pl cs tl fa el hu mk ro".split(),
     ("Chinese English Cantonese Arabic German French Spanish Portuguese Indonesian Italian "
@@ -62,6 +64,8 @@ def normalize_parameter(name: str, value: Any) -> Any:
         valid = isinstance(value, str) and value in LANGUAGE_CODES
         if not valid:
             raise ValueError(f"不支持语言: {value!r}")
+    elif name == "recognition_profile":
+        valid = isinstance(value, str) and value in RECOGNITION_PROFILES
     elif name in PARAMETER_RULES:
         kind, low, high = PARAMETER_RULES[name]
         valid = (
@@ -90,6 +94,7 @@ def parameter_schema() -> dict[str, Any]:
         "minLength": 1,
     } for name in sorted(TEXT_PARAMETERS)})
     properties["language"] = {"type": "string", "enum": list(LANGUAGE_CODES)}
+    properties["recognition_profile"] = {"type": "string", "enum": list(RECOGNITION_PROFILES)}
     for name in sorted(NULLABLE_PARAMETERS):
         properties[name] = {"anyOf": [properties[name], {"type": "null"}]}
     return {"type": "object", "additionalProperties": False, "properties": properties}

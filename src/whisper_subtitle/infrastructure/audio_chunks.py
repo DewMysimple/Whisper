@@ -137,7 +137,7 @@ def _pause_centers(quiet, offset: int, frame: int, earliest: int, latest: int):
             yield min(width, SAMPLE_RATE // 2) - (latest - center) // 20, center
 
 
-def _window_boundary(audio, start, end, limit, probabilities, threshold) -> tuple[int, bool]:
+def _window_boundary(audio, start, end, limit, probabilities, threshold) -> tuple[int, str]:
     """Search near the end of the window, reserving speech for the final window."""
     import numpy as np
 
@@ -151,7 +151,7 @@ def _window_boundary(audio, start, end, limit, probabilities, threshold) -> tupl
         pause = max(_pause_centers(quiet, first * _VAD_FRAME, _VAD_FRAME, earliest, latest),
                     default=None)
         if pause:
-            return pause[1], True
+            return pause[1], "vad_pause"
 
     # VAD can stay active across a pause, especially at the low speech
     # threshold used for narration. Require both absolute and relative quiet.
@@ -162,17 +162,19 @@ def _window_boundary(audio, start, end, limit, probabilities, threshold) -> tupl
         quiet = energy <= min(0.0001, float(energy.mean()) * 0.04)
         pause = max(_pause_centers(quiet, left, _ENERGY_FRAME, earliest, latest), default=None)
         if pause:
-            return pause[1], True
-    return latest, False
+            return pause[1], "energy_pause"
+    return latest, "hard"
 
 
 def speech_windows(audio, *, chunk_length: int, vad_filter: bool,
-                   vad_parameters: Mapping[str, Any], overlap_ms: int = 0) -> Iterator[tuple[int, int]]:
+                   vad_parameters: Mapping[str, Any], overlap_ms: int = 0,
+                   on_cut: Callable[[int, str], None] | None = None) -> Iterator[tuple[int, int]]:
     """Yield absolute, half-open sample intervals. The limit includes overlap.
 
     Decoded mono float PCM can use adaptive cuts. Only a forced cut can carry
     up to 500 ms of preceding context into the next window. Callers requesting
     that context must reconcile shared words using the actual returned offsets.
+    The optional observer receives the next window's start and left cut type.
     """
     limit = int(chunk_length * SAMPLE_RATE)
     if limit <= 0:
@@ -208,16 +210,24 @@ def speech_windows(audio, *, chunk_length: int, vad_filter: bool,
     for start, end in _speech_ranges(spans, len(audio), join=adaptive):
         while end - start > limit:
             if adaptive:
-                stop, paused = _window_boundary(audio, start, end, limit, probabilities, threshold)
+                stop, kind = _window_boundary(audio, start, end, limit, probabilities, threshold)
             else:
-                stop, paused = start + limit, False
+                stop, kind = start + limit, "hard"
+            following = stop - overlap if kind == "hard" else stop
+            if on_cut is not None:
+                on_cut(following, kind)
             yield start, stop
-            start = stop if paused else stop - overlap
+            start = following
         yield start, end
 
 
 def retry_boundary(audio, start: int, end: int, minimum: int) -> int:
     """Use the center of the longest nearby pause of at least 80 ms."""
+    return retry_split(audio, start, end, minimum)[0]
+
+
+def retry_split(audio, start: int, end: int, minimum: int) -> tuple[int, str]:
+    """Distinguish a genuine pause at the midpoint from a forced midpoint."""
     import numpy as np
 
     middle = (start + end) // 2
@@ -226,7 +236,7 @@ def retry_boundary(audio, start: int, end: int, minimum: int) -> int:
     frame = _ENERGY_FRAME
     half_frames = radius // frame
     if half_frames < 2:
-        return middle
+        return middle, "retry_hard"
     left = middle - half_frames * frame
     region = audio[left:middle + half_frames * frame]
     energy = np.square(region, dtype=np.float32).reshape(-1, frame).mean(axis=1)
@@ -240,6 +250,6 @@ def retry_boundary(audio, start: int, end: int, minimum: int) -> int:
         for begin, stop in edges if stop - begin >= 4
     ]
     if not candidates:
-        return middle
+        return middle, "retry_hard"
     _, center = max(candidates, key=lambda span: (span[0], -abs(span[1] - half_frames)))
-    return left + center * frame
+    return left + center * frame, "retry_pause"

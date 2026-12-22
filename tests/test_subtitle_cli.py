@@ -163,3 +163,43 @@ def test_change_of_style_invalidates_only_srt_and_blocks_wrong_resume(case):
         assert item.status == "conflict"
         assert set(item.outputs) == {"txt", "md"}
     assert session.cache.calls == 1
+
+
+def test_cli_profiles_are_part_of_every_output_identity_and_resume(case):
+    request, session = case
+    request = replace(request, formats=("txt", "md", "srt"), policy="skip")
+    precision = replace(request, recognition_profile="precision")
+    config = precision.config()
+    assert "recognition_profile" not in config
+    assert config["parameters"]["recognition_profile"] == "precision"
+    assert transcribe(request, "--recognition-profile", "precision", "--skip-existing") == 0
+    assert session.run(Batch(precision), resume=True).items[0].status == "skipped"
+    for other in (request, replace(request, recognition_profile="smart")):
+        assert session.run(Batch(other), resume=True).error
+        item, = session.run(Batch(other)).items
+        assert item.status == "conflict" and not item.outputs
+    assert session.cache.calls == 1
+
+
+def test_cli_word_cache_preserves_legacy_identity_and_separates_recognition_profiles(case, monkeypatch):
+    request, session = case
+    original = session.cache.transcribe
+    actual = []
+
+    def capture(path, **params):
+        actual.append(params.get("recognition_profile"))
+        return original(path, **params)
+
+    monkeypatch.setattr(session.cache, "transcribe", capture)
+    hashes = []
+    # The fake recognizer returns identical words each time. Replacing that SRT
+    # must still publish the current parameters for its path in the reflow cache.
+    for profile in (None, "standard", "smart", "precision"):
+        flags = ["--recognition-profile", profile] if profile else []
+        assert transcribe(request, "--on-conflict", "overwrite", *flags) == 0
+        cached = transcript_cache.load_transcript(request.output / "课堂 01.srt")
+        hashes.append(cached.parameters_sha256)
+    assert actual == [None, None, "smart", "precision"]
+    assert hashes[0] == hashes[1] and len(set(hashes)) == 3
+    assert "recognition_profile" not in request.config()["parameters"]
+    assert replace(request, recognition_profile="standard").config() == request.config()

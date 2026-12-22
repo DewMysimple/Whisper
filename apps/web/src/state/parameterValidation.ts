@@ -71,7 +71,11 @@ export function isParameterOverrides(value: unknown): value is Partial<EditableP
 }
 
 export function isParameters(value: unknown): value is EditableParameters {
-  return isParameterOverrides(value) && Object.keys(PARAMETER_RULES).every((key) => key in value);
+  // The optional profile is absent from every base preset and from older task snapshots.
+  return (
+    isParameterOverrides(value) &&
+    Object.keys(PARAMETER_RULES).every((key) => key === 'recognition_profile' || key in value)
+  );
 }
 
 export function sameParameter(a: unknown, b: unknown): boolean {

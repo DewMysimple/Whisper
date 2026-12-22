@@ -16,6 +16,7 @@ supersedes: null
 | 时间 | 类型 | 目标 | 状态 | 主题 | 日志 |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-22 | architecture | - | archived | whisper-qwen-only-20261222 | [[日志/2026-12-22-Whisper更名与Qwen单引擎接管.md|Whisper 更名与 Qwen 单引擎接管]] |
+| 2026-12-22 | feature | - | archived | qwen-calibration-20261222 | [[日志/2026-12-22-Qwen识别精度与参数校准.md|Qwen 识别精度与参数校准]] |
 | 2026-12-22 | architecture | - | archived | qwen-five-stages-20261222 | [[日志/2026-12-22-Qwen五阶段专项优化.md|Qwen 五阶段专项优化]] |
 | 2026-12-20 | operations | - | archived | codex-local-plugin-mention | [[日志/2026-12-20-Codex本地插件与提及验收.md|Codex 本地插件与提及验收]] |
 | 2026-12-19 | feature | - | archived | local-batch-and-mcp-delivery | [[日志/2026-12-19-本机批量转录与MCP自动化.md|本机批量转录与 MCP 自动化]] |

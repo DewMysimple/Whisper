@@ -73,6 +73,17 @@ def injected_service(events):
     )
 
 
+@pytest.mark.parametrize("profile", ["smart", "precision"])
+def test_single_file_request_profile_reaches_engine_without_a_prebuilt_preset(tmp_path, profile):
+    engine = FakeEngine()
+    media, = make_media(tmp_path, "one.wav")
+    request = TranscriptionRequest(media, "cn2", recognition_profile=profile)
+    result = injected_service([]).transcribe_file(request, engine)
+    assert result.success and result.request.recognition_profile == profile
+    assert result.request.recognition_strategy == "stable_primary"
+    assert engine.calls[0][1]["recognition_profile"] == profile
+
+
 def test_single_file_uses_exact_preset_params_and_writes_expected_text(
     tmp_path, capsys
 ):

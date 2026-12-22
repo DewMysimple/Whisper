@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
+from difflib import SequenceMatcher
 from itertools import pairwise
 import math
 import re
@@ -105,6 +106,140 @@ def term_metrics(terms: Iterable[str] | None, hypothesis: str) -> dict:
     }
 
 
+def _entity_units(text: str) -> tuple[str, ...]:
+    """Keep technical spellings such as C++, C#, .NET and Node.js intact."""
+    if not isinstance(text, str):
+        raise ValueError("Entity text must be a string")
+    text = unicodedata.normalize("NFKC", text).casefold()
+    if _HAN.search(text):
+        from whisper_subtitle.domain.postprocess.multilingual import sanitize_and_simplify
+
+        text = _HAN.sub(r" \g<0> ", sanitize_and_simplify(text))
+    return tuple(re.findall(r"\.?\w+(?:[.-]\w+)*(?:[+#]+\w*)?", text))
+
+
+def _entity_key(label: str) -> tuple[str, ...]:
+    key = _entity_units(label)
+    if not any(c.isalnum() for unit in key for c in unit):
+        raise ValueError("Each entity label must contain letters or numbers")
+    return key
+
+
+def _entity_stream(text, vocabulary):
+    """Retain ordinary words as alignment anchors. Never reuse a nested label."""
+    tokens = _entity_units(text)
+    i = 0
+    while i < len(tokens):
+        for label in vocabulary.get(tokens[i], ()):
+            if tokens[i:i + len(label)] == label:
+                yield label
+                i += len(label)
+                break
+        else:
+            yield tokens[i]
+            i += 1
+
+
+def _entity_pairs(expected, observed, alternatives):
+    """Align a run between ordinary words, including adjacent repeated names."""
+    # Minimize edits, then prefer exact occurrences and labelled confusions.
+    previous = [(i, 0, 0) for i in range(len(observed) + 1)]
+    directions = []
+    for i, key in enumerate(expected, 1):
+        row = [(i, 0, 0)]
+        path = bytearray()
+        for j, other in enumerate(observed, 1):
+            edits, matches, confusions = previous[j - 1]
+            pair = (edits + (key != other), matches - (key == other),
+                    confusions - (other in alternatives.get(key, ())))
+            choices = (pair, (previous[j][0] + 1, *previous[j][1:]), (row[-1][0] + 1, *row[-1][1:]))
+            row.append(min(choices))
+            path.append(choices.index(row[-1]))
+        previous = row
+        directions.append(path)
+    i, j = len(expected), len(observed)
+    while j:
+        step = directions[i - 1][j - 1] if i else 2
+        if step != 1:
+            yield expected[i - 1] if step == 0 else None, observed[j - 1]
+            j -= 1
+        if step != 2:
+            i -= 1
+
+
+def entity_metrics(reference: str, hypothesis: str, entities: list[dict],
+                   distractors: list[str]) -> dict:
+    """Count occurrences in transcript order, including known wrong alternatives.
+
+    A confusion is a missed target and one extra lexical occurrence, never
+    two insertions if the wrong spelling is also a distractor. Unclassified
+    distractors contribute to the overall total only. No phonetic guessing.
+    """
+    groups = {kind: dict(expected=0, hits=0, misses=0, confusions=0, insertions=0)
+              for kind in ("name", "technical", "homophone")}
+    if not isinstance(entities, list) or not isinstance(distractors, list):
+        raise ValueError("Expected lists of annotated entities and distractors")
+    kinds = {}
+    alternatives = defaultdict(set)
+    labels = {_entity_key(term) for term in distractors}
+    decoys = labels.copy()
+    for item in entities:
+        if not isinstance(item, dict) or item.get("kind") not in groups:
+            raise ValueError("Unknown entity kind")
+        key = _entity_key(item.get("term"))
+        if kinds.setdefault(key, item["kind"]) != item["kind"]:
+            raise ValueError("Conflicting kinds for the same entity")
+        if not isinstance(item.get("confusions", []), list):
+            raise ValueError("Expected a list of annotated confusions")
+        alternatives[key].update(_entity_key(s) for s in item.get("confusions", []))
+        if key in alternatives[key]:
+            raise ValueError("A confusion must differ from its target")
+        labels.add(key)
+        labels.update(alternatives[key])
+
+    vocabulary = defaultdict(list)
+    for key in sorted(labels, key=len, reverse=True):
+        vocabulary[key[0]].append(key)
+    expected = list(_entity_stream(reference, vocabulary))
+    observed = list(_entity_stream(hypothesis, vocabulary))
+    counts = Counter(expected)
+    if any(counts[key] == 0 for key in kinds) or decoys.intersection(counts):
+        raise ValueError("Reference must include each entity and exclude distractors")
+    for key, kind in kinds.items():
+        groups[kind]["expected"] += counts[key]
+
+    insertions = decoy_insertions = 0
+    # An unrelated insertion elsewhere cannot explain a missing target.
+    anchors = SequenceMatcher(lambda key: isinstance(key, tuple), expected, observed, autojunk=False)
+    for operation, i, end, j, stop in anchors.get_opcodes():
+        targets = [unit for unit in expected[i:end] if isinstance(unit, tuple)]
+        actual = [unit for unit in observed[j:stop] if isinstance(unit, tuple)]
+        pairs = zip(targets, actual, strict=True) if operation == "equal" else (
+            _entity_pairs(targets, actual, alternatives)
+        )
+        for key, unit in pairs:
+            if unit == key:
+                if key in kinds:
+                    groups[kinds[key]]["hits"] += 1
+                continue
+            insertions += 1
+            decoy_insertions += int(unit in decoys)
+            if unit in alternatives.get(key, ()):
+                groups[kinds[key]]["confusions"] += 1
+                groups[kinds[key]]["insertions"] += 1
+            elif unit in kinds:
+                groups[kinds[unit]]["insertions"] += 1
+    for group in groups.values():
+        group["misses"] = group["expected"] - group["hits"]
+    return {
+        **{"entity_" + field: sum(group[field] for group in groups.values())
+           for field in ("expected", "hits", "misses", "confusions")},
+        "entity_insertions": insertions,
+        "entity_distractor_insertions": decoy_insertions,
+        "entity_by_kind": groups,
+    }
+
+
 def srt_cues(text: str, *, preserve_lines: bool = False) -> list[dict]:
     cues = []
     for block in re.split(r"\n\s*\n", text.strip()):
@@ -189,39 +324,54 @@ def timing_metrics(reference_spans: list[dict], cues: list[dict]) -> dict:
             "mean_boundary_offset_seconds": sum(offsets)/len(offsets) if offsets else None}
 
 
-def _boundary_deletions(expected: list[str], observed: list[str]) -> int:
-    """Align a short annotation anywhere in nearby output, allowing extra context.
+def _boundary_alignment(expected: list[str], observed: list[str],
+                        first: int, stop: int) -> tuple[int, bool]:
+    """Allow free context and minimize edits, negative matches, then deletions.
 
-    Minimize (edits, negative exact matches, deletions) so a substitution
-    does not become an omission when both explanations are equally good.
+    The last two tie breakers count only errors within the target. Adjacent
+    words anchor the alignment without their errors counting as cut errors.
     """
-    row = [(0, 0, 0)] * (len(observed) + 1)
-    for index, unit in enumerate(expected, 1):
-        new = [(index, 0, index)]
+    row = [(0, 0, 0, 0, 0)] * (len(observed) + 1)
+    for index, unit in enumerate(expected):
+        focus = first <= index < stop
+        lost = row[0][3] + focus
+        new = [(index + 1, 0, index + 1, lost, lost)]
         for col, other in enumerate(observed, 1):
-            edits, matches, deleted = row[col - 1]
-            align = (edits + (unit != other), matches - (unit == other), deleted)
-            edits, matches, deleted = row[col]
-            drop = (edits + 1, matches, deleted + 1)
-            edits, matches, deleted = new[-1]
-            insert = (edits + 1, matches, deleted)
+            edits, matches, deleted, lost, errors = row[col - 1]
+            align = (edits + (unit != other), matches - (unit == other), deleted,
+                     lost, errors + (focus and unit != other))
+            edits, matches, deleted, lost, errors = row[col]
+            drop = (edits + 1, matches, deleted + 1, lost + focus, errors + focus)
+            edits, matches, deleted, lost, errors = new[-1]
+            insert = (edits + 1, matches, deleted, lost, errors + (first <= index < stop - 1))
             new.append(min(align, drop, insert))
         row = new
-    return min(row)[2]
+    _, _, _, lost, errors = min(row)
+    return lost, errors == 0
 
 
-def _boundary_repeat(expected: list[str], observed: list[str]) -> bool:
+def _boundary_repeat(expected: list[str], observed: list[str], target: list[str]) -> bool:
     """Flag an adjacent repeated fragment that a single annotation cannot explain."""
     annotated = " " + " ".join(expected) + " "
+    focused = " " + " ".join(target) + " "
     for edge in range(1, len(observed)):
-        for size in range(1, min(len(expected), edge, len(observed) - edge) + 1):
+        for size in range(1, min(len(target), edge, len(observed) - edge) + 1):
             piece = observed[edge - size:edge]
             if piece != observed[edge:edge + size]:
                 continue
             fragment = " ".join(piece)
-            if f" {fragment} " in annotated and f" {fragment} {fragment} " not in annotated:
+            if f" {fragment} " in focused and f" {fragment} {fragment} " not in annotated:
                 return True
     return False
+
+
+def _boundary_units(text: str) -> list[str]:
+    # A spaced initialism or possessive apostrophe must not create fake
+    # dropped words. Keep historical mixed error scoring unchanged.
+    text = re.sub(r"(?<=[A-Za-z])['’](?=[A-Za-z])", "", text)
+    text = re.sub(r"(?<![A-Za-z0-9])(?:[A-Z]\s+){2,}[A-Z](?![A-Za-z0-9])",
+                  lambda match: "".join(match.group().split()), text)
+    return _mixed_units(text)
 
 
 def boundary_metrics(reference_spans: list[dict] | None, cues: list[dict], *,
@@ -234,25 +384,41 @@ def boundary_metrics(reference_spans: list[dict] | None, cues: list[dict], *,
     """
     if not math.isfinite(margin_seconds) or margin_seconds < 0:
         raise ValueError("Boundary margin must be finite and nonnegative")
-    count = omissions = repeats = missing_units = exact = 0
-    for span in reference_spans or ():
-        start, end = span["start"], span["end"]
-        expected = _mixed_units(span["text"])
-        if not expected or not (0 <= start < end < math.inf):
+    references = reference_spans or []
+    return _score_boundaries(references, cues, [[i] for i in range(len(references))],
+                             margin_seconds=margin_seconds)
+
+
+def _score_boundaries(references, cues, indices, *, margin_seconds, word_level=False):
+    labels = [_boundary_units(s["text"]) for s in references]
+    for units, span in zip(labels, references, strict=True):
+        if not units or not (0 <= span["start"] < span["end"] < math.inf):
             raise ValueError("Expected a nonempty timed boundary reference")
-        observed = []
-        for cue in cues:
-            if cue["end"] > start - margin_seconds and cue["start"] < end + margin_seconds:
-                observed.extend(_mixed_units(cue["text"]))
+    count = omissions = repeats = missing_units = exact = 0
+    for group in indices:
+        left, right = group[0], group[-1]
+        # Include an anchor on each side to disambiguate a missing word
+        # from an adjacent word whose alignment overlaps the cut.
+        lo, hi = (max(0, left - 1), min(len(labels) - 1, right + 1)) if word_level else (left, right)
+        start, end = references[lo]["start"], references[hi]["end"]
+        expected = [unit for units in labels[lo:hi + 1] for unit in units]
+        first = len(labels[lo]) if lo < left else 0
+        stop = len(expected) - (len(labels[hi]) if hi > right else 0)
+        observed = _boundary_units(" ".join(
+            cue["text"] for cue in cues
+            if cue["end"] > start - margin_seconds and cue["start"] < end + margin_seconds
+        ))
         # Substitutions can leave the deletion count at zero despite no match.
         # Require a contiguous phrase on whole mixed-unit boundaries.
         matched = f" {' '.join(expected)} " in f" {' '.join(observed)} "
-        deleted = 0 if matched else _boundary_deletions(expected, observed)
+        deleted = 0
+        if not matched:
+            deleted, matched = _boundary_alignment(expected, observed, first, stop)
         count += 1
         exact += matched
         omissions += deleted > 0
         missing_units += deleted
-        repeats += _boundary_repeat(expected, observed)
+        repeats += _boundary_repeat(expected, observed, expected[first:stop])
     return {
         "boundary_reference_count": count,
         "boundary_exact_match_count": exact if count else None,
@@ -262,6 +428,44 @@ def boundary_metrics(reference_spans: list[dict] | None, cues: list[dict], *,
         "boundary_repeat_count": repeats if count else None,
         "boundary_omission_rate": omissions / count if count else None,
         "boundary_repeat_rate": repeats / count if count else None,
+    }
+
+
+def actual_boundary_metrics(reference_spans: list[dict], cues: list[dict], cuts: list[float],
+                            *, word_level: bool = False) -> dict:
+    """Diagnose independently labelled speech around measured cut times in seconds.
+
+    A phrase straddling several cuts is still just one weak observation. For
+    independent word timings inspect the crossing word. Between words, inspect
+    the nearest pair only when both sides are within 500 ms. This excludes
+    one-sided and long silences. Neither metric attributes errors to the cut.
+    """
+    if any(type(t) not in (int, float) or not 0 < t < math.inf for t in cuts):
+        raise ValueError("Expected finite positive cut times")
+    if word_level and any(a["end"] > b["start"] for a, b in pairwise(reference_spans)):
+        raise ValueError("Word annotations must be ordered and non-overlapping")
+    times = sorted(set(cuts))
+    groups = set()
+    covered = 0
+    for cut in times:
+        crossing = [(i,) for i, span in enumerate(reference_spans)
+                    if span["start"] < cut < span["end"]]
+        if word_level and not crossing:
+            for i, (left, right) in enumerate(pairwise(reference_spans)):
+                if cut - .5 <= left["end"] <= cut <= right["start"] <= cut + .5:
+                    crossing.append((i, i + 1))
+                    break
+        covered += bool(crossing)
+        groups.update(crossing)
+    indices = [list(group) for group in sorted(groups)]
+    return {
+        **_score_boundaries(reference_spans, cues, indices, margin_seconds=0 if word_level else .5,
+                            word_level=word_level),
+        "boundary_source": "actual-word" if word_level else "actual-phrase",
+        "boundary_cut_times": times,
+        "boundary_cut_count": len(times),
+        "boundary_covered_cut_count": covered,
+        "boundary_reference_indices": indices,
     }
 
 
@@ -318,12 +522,26 @@ def _same_timed_subset(left: dict, right: dict) -> bool:
             == right.get("matched_reference_count"))
 
 
+def _same_boundaries(left: dict, right: dict) -> bool:
+    source = left.get("boundary_source")
+    if (source != right.get("boundary_source") or not left.get("boundary_reference_count")
+            or left.get("boundary_reference_count") != right.get("boundary_reference_count")):
+        return False
+    if source == "annotated":
+        return True
+    return source in ("actual-phrase", "actual-word") and all(
+        left.get(key) and left[key] == right.get(key)
+        for key in ("boundary_cut_times", "boundary_reference_indices")
+    )
+
+
 def compare_reports(before: dict, after: dict) -> list[dict]:
     """Pair actual report inputs strictly, retaining the bare results-only API."""
     bare = set(before) == set(after) == {"results"}
     mode = before.get("mode")
     same_protocol = (mode in ("cold", "per-model") and mode == after.get("mode")
-                     and before.get("measurement_version") == after.get("measurement_version") == 2)
+                     and before.get("measurement_version") == after.get("measurement_version")
+                     and before.get("measurement_version") in (2, 3))
     previous = {}
     counts = Counter()
     current = Counter()
@@ -368,6 +586,10 @@ def compare_reports(before: dict, after: dict) -> list[dict]:
                 paired = all(type(v) in (float, int) and math.isfinite(v) for v in (a, b))
                 if key == "mean_boundary_offset_seconds":
                     paired = paired and bool(result.get("reference_sha256")) and _same_timed_subset(
+                        before_metrics, after_metrics
+                    )
+                if key.startswith("boundary_"):
+                    paired = paired and bool(result.get("reference_sha256")) and _same_boundaries(
                         before_metrics, after_metrics
                     )
                 deltas[key] = b-a if paired else None

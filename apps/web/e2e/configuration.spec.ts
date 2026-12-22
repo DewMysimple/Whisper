@@ -15,7 +15,7 @@ test('Qwen settings are isolated across the two installed models', async ({ page
   await expect(language).toHaveText('自动检测');
   await expect(page.getByLabel('束搜索宽度', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('温度与回退序列', { exact: true })).toHaveCount(0);
-  await expect(page.locator('.config-field')).toHaveCount(13);
+  await expect(page.locator('.config-field')).toHaveCount(14);
   await page.getByRole('combobox', { name: '术语提示模式' }).click();
   await page.getByRole('option', { name: '手动设置' }).click();
   await page.getByLabel('术语提示', { exact: true }).fill('本地术语');
@@ -28,6 +28,69 @@ test('Qwen settings are isolated across the two installed models', async ({ page
   await navigation.getByRole('button', { name: /参数调节/ }).click();
   await expect(language).toContainText('ja');
   await expect(page.getByRole('combobox', { name: '术语提示模式' })).toHaveText('不使用术语提示');
+});
+
+test('switches recognition profiles, explains alignment and freezes an SRT task', async ({
+  page,
+}, testInfo) => {
+  await page.goto('/');
+  const entry = page.getByRole('button', { name: '前往参数调节' });
+  const workspace = page.getByRole('button', { name: '转录工作台', exact: true });
+  const profiles = page.getByRole('radiogroup', { name: '识别策略' });
+  const standard = profiles.getByRole('radio', { name: '标准' });
+  const smart = profiles.getByRole('radio', { name: '智能场景' });
+  const precision = profiles.getByRole('radio', { name: '极致精度' });
+  const timestamps = page.getByRole('checkbox', { name: '词级时间戳' });
+  await entry.click();
+  await expect(standard).toBeChecked();
+  await smart.check();
+  await expect(profiles).toHaveAccessibleDescription(/当前仅常规识别/);
+  await timestamps.check();
+  await expect(profiles).not.toHaveAccessibleDescription(/当前仅常规识别/);
+  await smart.press('ArrowRight');
+  await expect(precision).toBeChecked();
+  await page.getByRole('button', { name: '恢复识别策略默认值' }).click();
+  await expect(standard).toBeChecked();
+  await expect(timestamps).toBeChecked();
+  await timestamps.uncheck();
+  await precision.check();
+  const preset = page.getByRole('combobox', { name: '参数所属识别模式' });
+  await preset.click();
+  await page.getByRole('option', { name: '中文转录' }).click();
+  await expect(standard).toBeChecked();
+  await preset.click();
+  await page.getByRole('option', { name: '英文转录' }).click();
+  await expect(precision).toBeChecked();
+  await workspace.click();
+  await page
+    .getByRole('region', { name: 'SRT 字幕识别与参数' })
+    .getByRole('button', { name: /英文转录/ })
+    .click();
+  await entry.click();
+  await expect(precision).toBeChecked();
+  await expect(timestamps).toBeChecked();
+  await expect(timestamps).toBeDisabled();
+  await expect(profiles).not.toHaveAccessibleDescription(/当前仅常规识别/);
+  await profiles.screenshot({ path: testInfo.outputPath('recognition-profiles.png') });
+  await page.reload();
+  await entry.click();
+  await expect(precision).toBeChecked();
+  await workspace.click();
+  await page.getByRole('button', { name: '选择媒体文件' }).click();
+  await page.getByRole('button', { name: /开始生成 SRT/ }).click();
+  await page.getByRole('button', { name: '继续转录', exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const state = JSON.parse(localStorage.getItem('whisper-subtitle.preview-state.v1')!);
+        return state.tasks[0]?.draft;
+      }),
+    )
+    .toMatchObject({
+      recognitionStrategy: 'stable_primary',
+      overrides: { recognition_profile: 'precision' },
+      effectiveParameters: { recognition_profile: 'precision', word_timestamps: true },
+    });
 });
 
 test('configures models and parameters through the shared entry, persists them and freezes a task', async ({
@@ -304,7 +367,7 @@ test('configuration shares the monitor navigation and performance panel presenta
     'aria-pressed',
     'true',
   );
-  await expect(page.locator('.config-field')).toHaveCount(13);
+  await expect(page.locator('.config-field')).toHaveCount(14);
 });
 
 test('switching model and parameter pages preserves horizontal alignment and rounded panel corners', async ({
@@ -357,6 +420,8 @@ test('switching model and parameter pages preserves horizontal alignment and rou
     await configuration.evaluate((element, nextWidth) => {
       (element as HTMLElement).style.width = `${nextWidth}px`;
     }, width);
+    const profiles = page.getByRole('radiogroup', { name: '识别策略' });
+    expect(await profiles.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     const corners = await lastField.evaluate((element) => {
       const style = getComputedStyle(element);
       return [parseFloat(style.borderBottomLeftRadius), parseFloat(style.borderBottomRightRadius)];

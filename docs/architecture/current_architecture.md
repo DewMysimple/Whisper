@@ -119,7 +119,7 @@ CLI 或 Desktop IPC 输入
 
 自动化入口和桌面各自持有独立队列。自动化会话用进程内 Worker 缓存串行调用转录服务，复用有界探测子进程和原子写入。显式输出策略与逐格式清单只在自动化入口启用。MCP 通过 SDK 的 stdio 传输，沿用 Worker 的 Windows 管道读取函数，不接收 Desktop IPC 消息。详见[自动化指南](../automation.md)。
 
-CLI 和 Worker 共用 `TranscriptionService`。`domain/presets.py` 为四项预设选择排版和后处理。`domain/parameters.py` 提供 13 项公开参数，`tools/codegen/generate_preset_catalog.py` 同步 Web 参数、默认值和 IPC schema。`domain/models.py` 定义两档识别模型与共享 ForcedAligner，`tools/codegen/generate_model_catalog.py` 生成 Web、Rust 目录并校验 IPC 模型枚举。
+CLI 和 Worker 共用 `TranscriptionService`。`domain/presets.py` 为四项预设选择排版和后处理。`domain/parameters.py` 提供 14 项公开参数，含可选 `recognition_profile`（缺省与 `standard` 等效），`tools/codegen/generate_preset_catalog.py` 同步 Web 参数、默认值和 IPC schema。`domain/models.py` 定义两档识别模型与共享 ForcedAligner，`tools/codegen/generate_model_catalog.py` 生成 Web、Rust 目录并校验 IPC 模型枚举。
 
 字幕风格由 `domain/subtitle_styles.py` 定义，`generate_preset_catalog.py` 投影至 TypeScript。提交时冻结六个字幕参数，识别预设不受布局影响。已完成任务可通过 `subtitle.reflow` 从原 SRT 的本机逐词缓存另存新文件，`subtitle.cache_clear` 仅清理经校验的缓存条目。Host 与 Worker 均检查文件路径。Worker 在空闲时响应，期间无需媒体或模型。旧版 v1 启动能力列表保持不变。详情见 [Qwen 字幕缓存](../development/qwen_asr.md)。
 

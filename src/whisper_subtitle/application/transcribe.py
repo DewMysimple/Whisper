@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 import logging
 from math import isfinite
 from pathlib import Path
@@ -145,7 +146,7 @@ class TranscriptionService:
     ) -> TranscriptionResult:
         """Transcribe one discovered file, propagating operational failures."""
         file_started_at = time.monotonic()
-        preset = preset or resolve_preset(request.preset_id)
+        preset = preset or self._request_preset(request, model_id)
         media_path = request.input_path
         self._check_cancelled()
         self._emit(
@@ -416,6 +417,14 @@ class TranscriptionService:
         return TranscriptionResult(request, True, output_plan.result_path)
 
     @staticmethod
+    def _request_preset(request: TranscriptionRequest, model_id: str) -> Preset:
+        return derive_preset(
+            resolve_preset(request.preset_id).id,
+            {"recognition_profile": request.recognition_profile},
+            model_id=model_id,
+        )
+
+    @staticmethod
     def _merge_segments(preset: Preset, segments):
         if preset.format_language == "zh":
             return merge_chinese_segments_to_sentences(segments)
@@ -429,7 +438,7 @@ class TranscriptionService:
         model_id: str = DEFAULT_MODEL_ID,
     ) -> BatchResult:
         """Run discovery, model setup and every file in a resilient batch."""
-        preset = derive_preset(resolve_preset(request.preset_id).id, {}, model_id=model_id)
+        preset = self._request_preset(request, model_id)
         try:
             media_files = discover_media_files(request.input_path)
         except MediaDiscoveryError as exc:
@@ -447,13 +456,7 @@ class TranscriptionService:
         forced_output_dir = None
         if request.output_dir is not None:
             forced_output_dir = prepare_forced_output_directory(request.output_dir)
-        normalized_request = TranscriptionRequest(
-            request.input_path,
-            preset.id,
-            forced_output_dir,
-            request.desktop,
-            request.recognition_strategy,
-        )
+        normalized_request = replace(request, preset_id=preset.id, output_dir=forced_output_dir)
         active_engine = (
             engine if engine is not None else self._create_default_engine(preset.id, model_id)
         )
@@ -475,13 +478,7 @@ class TranscriptionService:
             cancelled=self._cancelled,
         ):
             for current, media_path in enumerate(media_files, start=1):
-                file_request = TranscriptionRequest(
-                    media_path,
-                    preset.id,
-                    normalized_request.output_dir,
-                    normalized_request.desktop,
-                    normalized_request.recognition_strategy,
-                )
+                file_request = replace(normalized_request, input_path=media_path)
                 try:
                     result = self.transcribe_file(
                         file_request,

@@ -1,12 +1,36 @@
 import type { EditableParameters } from '../contracts/desktop';
+import { PARAMETER_SCHEMA } from './presetCatalog.generated';
 
 export type ParameterKey = keyof EditableParameters;
+
+const PROFILE_COPY: Record<
+  NonNullable<EditableParameters['recognition_profile']>,
+  { label: string; description: string }
+> = {
+  standard: { label: '标准', description: '按当前预设识别，不额外复听。' },
+  smart: { label: '智能场景', description: '按需复听词表近音、术语错断和切窗冲突。' },
+  precision: {
+    label: '极致精度',
+    description: '在智能场景基础上增加文件内动态词和跨窗口漏字复听，耗时更长。',
+  },
+};
+
+export const RECOGNITION_PROFILES = PARAMETER_SCHEMA.properties.recognition_profile.enum.map(
+  (id) => ({ id, ...PROFILE_COPY[id] }),
+);
+
 export const PARAMETER_GROUPS: Array<{ title: string; description: string; keys: ParameterKey[] }> =
   [
     {
       title: '识别与对齐',
       description: '识别语言决定语音解码，识别模式决定文本排版。',
-      keys: ['language', 'word_timestamps', 'chunk_length', 'max_new_tokens'],
+      keys: [
+        'recognition_profile',
+        'language',
+        'word_timestamps',
+        'chunk_length',
+        'max_new_tokens',
+      ],
     },
     {
       title: '上下文与提示词',
@@ -32,6 +56,10 @@ export const PARAMETER_COPY: Record<
   ParameterKey,
   { label: string; help: string; nullLabel?: string }
 > = {
+  recognition_profile: {
+    label: '识别策略',
+    help: '局部复听需要词级时间戳，生成 SRT 时会自动启用。',
+  },
   language: {
     label: '识别语言',
     help: '多语言录音建议使用自动检测，单一语言可手动指定。',

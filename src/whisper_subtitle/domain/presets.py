@@ -9,7 +9,9 @@ from typing import Any
 from .contracts import Preset
 from .backend_parameters import qwen_defaults
 from .models import SUPPORTED_MODEL_IDS
-from .parameters import PARAMETER_RULES, VAD_PARAMETER_NAMES, normalize_overrides
+from .parameters import (
+    DEFAULT_RECOGNITION_PROFILE, PARAMETER_RULES, VAD_PARAMETER_NAMES, normalize_overrides,
+)
 from .postprocess.strategies import STRATEGY_LABELS
 
 
@@ -163,6 +165,9 @@ def derive_preset(
     params = base.transcription_options()
 
     for name, value in overrides.items():
+        if name == "recognition_profile" and value == DEFAULT_RECOGNITION_PROFILE:
+            # Preserve the previous journal and transcript-cache fingerprints.
+            continue
         if name in VAD_PARAMETER_NAMES:
             params["vad_parameters"][VAD_PARAMETER_NAMES[name]] = value
         else:

@@ -7,7 +7,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from math import ceil, inf
 from typing import TYPE_CHECKING
-from unicodedata import east_asian_width, normalize
+from unicodedata import east_asian_width
+
+from .quality import fold_hotword_text, hotword_matches
 
 if TYPE_CHECKING:
     from .subtitles import SubtitleOptions
@@ -34,34 +36,26 @@ def join_text(units: list[TimedUnit]) -> str:
                    for i, unit in enumerate(units))
 
 
-def _term_key(text: str) -> str:
-    return "".join(normalize("NFKC", text).casefold().split())
-
-
 def protect_phrases(units: list[TimedUnit], terms: tuple[str, ...], options: SubtitleOptions) -> list[TimedUnit]:
     """Bind glossary matches only when a single line can carry the whole phrase."""
     if not terms:
         return units
-    keys = [_term_key(unit.text) for unit in units]
-    source = "".join(keys)
+    # Preserve Latin word boundaries across timed tokens. Compute offsets after
+    # folding because a full-width or case-folded character can change length.
+    keys = [(" " if unit.leading_space else "") + fold_hotword_text(unit.text) for unit in units]
     edges = [0]
     for key in keys:
         edges.append(edges[-1] + len(key))
     ends = {}
-    for term in {_term_key(t) for t in terms}:
-        if not term:
-            continue
-        pos = source.find(term)
-        while pos >= 0:
-            first = bisect_right(edges, pos) - 1
-            stop = bisect_left(edges, pos + len(term))
-            if stop > first + 1 and stop - first <= options.max_characters_per_line:
-                phrase = units[first:stop]
-                if (len(join_text(phrase)) <= options.max_characters_per_line
-                        and phrase[-1].end - phrase[0].start <= options.max_cue_duration_ms / 1000
-                        and all(b.start - a.end < .5 for a, b in zip(phrase, phrase[1:]))):
-                    ends[first] = max(stop, ends.get(first, 0))
-            pos = source.find(term, pos + len(term))
+    for _, pos, end in hotword_matches("".join(keys), terms):
+        first = bisect_right(edges, pos) - 1
+        stop = bisect_left(edges, end)
+        if stop > first + 1 and stop - first <= options.max_characters_per_line:
+            phrase = units[first:stop]
+            if (len(join_text(phrase)) <= options.max_characters_per_line
+                    and phrase[-1].end - phrase[0].start <= options.max_cue_duration_ms / 1000
+                    and all(b.start - a.end < .5 for a, b in zip(phrase, phrase[1:]))):
+                ends[first] = max(stop, ends.get(first, 0))
     result = []
     index = 0
     while index < len(units):

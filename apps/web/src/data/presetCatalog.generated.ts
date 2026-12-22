@@ -17,6 +17,7 @@ export interface EditableParameters {
   hotwords: string | null;
   initial_prompt: string | null;
   language: string | null;
+  recognition_profile?: 'standard' | 'smart' | 'precision';
 }
 
 export const PARAMETER_SCHEMA = {
@@ -77,6 +78,7 @@ export const PARAMETER_SCHEMA = {
         { type: 'null' },
       ],
     },
+    recognition_profile: { type: 'string', enum: ['standard', 'smart', 'precision'] },
   },
 } as const;
 

@@ -7,8 +7,10 @@ import math
 import pytest
 
 from tests.benchmark.quality_metrics import (
+    actual_boundary_metrics,
     boundary_metrics,
     compare_reports,
+    entity_metrics,
     mixed_text_metrics,
     srt_cues,
     subtitle_metrics,
@@ -66,6 +68,67 @@ def test_term_hits_are_distinct_and_respect_latin_word_boundaries():
 def test_invalid_term_labels_do_not_inflate_recall(invalid):
     with pytest.raises(ValueError):
         term_metrics(invalid, "ASR")
+
+
+def test_exact_entities_preserve_occurrence_counts_and_track_wrong_insertions_once():
+    labels = [{"term": "雷军", "kind": "name", "confusions": ["雷均"]},
+              {"term": "分辨率", "kind": "homophone", "confusions": ["分辨绿"]},
+              {"term": "GPU", "kind": "technical"}]
+    result = entity_metrics("雷军看 GPU。雷军问分辨率。", "雷均看 GPU，GPU。雷军问分辨绿 AI。",
+                            labels, ["雷均", "AI", "ai"])
+    assert result["entity_expected"] == 4
+    assert result["entity_hits"] == result["entity_misses"] == 2
+    assert result["entity_confusions"] == 2
+    assert result["entity_insertions"] == 4
+    assert result["entity_distractor_insertions"] == 2
+    assert result["entity_by_kind"]["name"] == {
+        "expected": 2, "hits": 1, "misses": 1, "confusions": 1, "insertions": 1,
+    }
+    assert result["entity_by_kind"]["technical"]["insertions"] == 1
+    assert result["entity_by_kind"]["homophone"]["confusions"] == 1
+    assert entity_metrics("", "AI AI, OpenAI", [], ["AI"])["entity_insertions"] == 2
+
+
+def test_entity_alignment_does_not_count_a_distant_wrong_word_as_a_substitution():
+    terms = [{"term": "黎明", "kind": "name", "confusions": ["李明"]}]
+    result = entity_metrics("黎明喜欢在阳台种花", "喜欢在阳台种花，李明", terms, [])
+    assert result["entity_confusions"] == 0
+    assert result["entity_misses"] == result["entity_insertions"] == 1
+
+
+@pytest.mark.parametrize("observed", ["雷均，雷军", "雷军，雷均"])
+def test_repeated_entities_cannot_hide_a_confusion_in_either_position(observed):
+    terms = [{"term": "雷军", "kind": "name", "confusions": ["雷均"]}]
+    result = entity_metrics("雷军，雷军", observed, terms, [])
+    assert result["entity_confusions"] == result["entity_hits"] == 1
+    assert result["entity_misses"] == result["entity_insertions"] == 1
+
+
+def test_entity_symbol_boundaries_longest_match_and_normalization():
+    terms = [{"term": label, "kind": "technical"} for label in
+             ("AI", "C", "C++", "C#", ".NET", "Node.js", "Studio", "Visual Studio", "专业")]
+    reference = "AI C C++ C# .NET Node.js Studio Visual Studio 专业"
+    observed = "ＡＩ，C Ｃ＋＋ C# .net node.js studio Visual Studio 專業"
+    result = entity_metrics(reference, observed, terms + terms, [])
+    assert result["entity_expected"] == result["entity_hits"] == 9
+    assert result["entity_insertions"] == 0
+    for label, bad in [("AI", "said OpenAI"), ("C", "C++ C#"), ("C++", "c C#"),
+                       (".NET", "internet net"), ("Node.js", "nodejs node.js9")]:
+        result = entity_metrics(label, bad, [{"term": label, "kind": "technical"}], [])
+        assert result["entity_hits"] == 0
+
+
+@pytest.mark.parametrize(("terms", "decoys"), [
+    ([{"term": "不存在", "kind": "name"}], []),
+    ([{"term": "雷军", "kind": "typo"}], []),
+    ([{"term": "雷军", "kind": "name", "confusions": ["雷軍"]}], []),
+    ([{"term": "雷军", "kind": "name", "confusions": "雷均"}], []),
+    ([{"term": "雷军", "kind": "name"}, {"term": "雷军", "kind": "homophone"}], []),
+    ([], ["雷军"]), ([], "雷军"), ([], ["!"]), ([None], []),
+])
+def test_entity_ground_truth_must_be_consistent(terms, decoys):
+    with pytest.raises(ValueError):
+        entity_metrics("雷军", "", terms, decoys)
 
 
 def test_subtitle_measurement_preserves_legacy_parser_and_multiline_layout():
@@ -155,6 +218,56 @@ def test_boundary_uses_annotated_times_and_tolerates_intended_repetition():
     assert boundary_metrics(None, [])["boundary_omission_rate"] is None
 
 
+def test_cut_coverage_excludes_the_nominal_grid_and_keeps_weak_annotations_distinct():
+    spans = [_cue(24.2, 34.715, "P H D program"), _cue(119.475, 125.855, "our country's")]
+    cues = [_cue(24.2, 34.715, "PhD program"), _cue(119.475, 125.855, "our country")]
+    scores = actual_boundary_metrics(spans, cues, [15.08, 37.144, 113.58, 142.112])
+    assert scores["boundary_source"] == "actual-phrase"
+    assert scores["boundary_cut_count"] == 4 and scores["boundary_covered_cut_count"] == 0
+    assert scores["boundary_omission_count"] is None
+    scores = actual_boundary_metrics(spans, cues, [30, 31, 31, 120])
+    assert scores["boundary_reference_indices"] == [[0], [1]]
+    assert scores["boundary_cut_times"] == [30, 31, 120]
+    assert scores["boundary_covered_cut_count"] == 3 and scores["boundary_reference_count"] == 2
+    assert scores["boundary_omission_count"] == 0
+    assert scores["boundary_exact_match_count"] == 1
+    assert mixed_text_metrics("P H D program", "PhD program")["mixed_edit_count"] > 0
+
+
+def test_word_cuts_score_crossing_and_between_word_pairs_without_counting_silence():
+    spans = [_cue(1, 2, "甲"), _cue(2, 3, "乙"), _cue(3.2, 4, "丙"), _cue(8, 9, "丁")]
+    cuts = [1, 1.4, 2, 3.1, 5, 8]
+    scores = actual_boundary_metrics(spans, spans, cuts, word_level=True)
+    assert scores["boundary_source"] == "actual-word"
+    assert scores["boundary_covered_cut_count"] == 3
+    assert scores["boundary_reference_indices"] == [[0], [0, 1], [1, 2]]
+    assert scores["boundary_exact_match_count"] == 3
+    assert scores["boundary_omission_count"] == scores["boundary_repeat_count"] == 0
+    assert actual_boundary_metrics(spans, spans, [2, 3.1])["boundary_reference_count"] == 0
+
+
+def test_word_cut_alignment_ignores_neighbor_errors_and_detects_drift_and_repeats():
+    spans = [_cue(1, 2, "open"), _cue(2, 3, "file"), _cue(3, 4, "dialog")]
+
+    def score(text):
+        return actual_boundary_metrics(spans, [_cue(1, 4, text)], [2.3], word_level=True)
+
+    assert score("open dialog")["boundary_omitted_units"] == 1
+    assert score("open pile dialog")["boundary_omission_count"] == 0
+    assert score("open pile dialog")["boundary_exact_match_count"] == 0
+    assert score("file dialog")["boundary_exact_match_count"] == 1
+    assert score("open file file dialog")["boundary_repeat_count"] == 1
+    assert score("open open file dialog")["boundary_repeat_count"] == 0
+
+
+@pytest.mark.parametrize("cut", [0, -1, True, float("nan"), float("inf"), "30"])
+def test_invalid_cuts_are_never_treated_as_valid_measurements(cut):
+    with pytest.raises(ValueError):
+        actual_boundary_metrics([], [], [cut])
+    with pytest.raises(ValueError):
+        actual_boundary_metrics([_cue(0, 2, "yes"), _cue(1, 3, "no")], [], [], word_level=True)
+
+
 @pytest.mark.parametrize("span", [_cue(2, 1, "x"), _cue(0, math.inf, "x"), _cue(1, 2, "!")])
 def test_invalid_reference_intervals_are_rejected(span):
     with pytest.raises(ValueError):
@@ -232,6 +345,23 @@ def test_changed_timing_subset_suppresses_delta_even_if_each_side_matches_one_cu
     assert delta() == -2
     del old["metrics"]["matched_reference_indices"]
     assert delta() is None
+
+
+def test_changes_to_cut_times_annotation_types_or_protocol_suppress_spurious_gains():
+    before, after = _report("a"), _report("a")
+    before["measurement_version"] = 3
+    assert not compare_reports(before, after)[0]["comparable"]
+    after["measurement_version"] = 3
+    spans = [_cue(1, 2, "hello")]
+    before["results"][0]["metrics"] = actual_boundary_metrics(spans, [], [1.3])
+
+    def delta(cut, word_level=False):
+        after["results"][0]["metrics"] = actual_boundary_metrics(spans, spans, [cut], word_level=word_level)
+        return compare_reports(before, after)[0]["delta_candidate_minus_baseline"]["boundary_omitted_units"]
+
+    assert delta(1.3) == -1
+    assert delta(1.4) is None
+    assert delta(1.3, True) is None
 
 
 @pytest.mark.parametrize("key", [

@@ -1,7 +1,12 @@
 import { useEffect, useId, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { EditableParameters } from '../contracts/desktop';
-import { PARAMETER_COPY, type ParameterKey } from '../data/parameterPresentation';
+import {
+  PARAMETER_COPY,
+  RECOGNITION_PROFILES,
+  type ParameterKey,
+} from '../data/parameterPresentation';
+import { DEFAULT_RECOGNITION_PROFILE } from '../state/parameterProfiles';
 import { isParameterValue, PARAMETER_RULES } from '../state/parameterValidation';
 import { useWorkspace } from '../state/workspace';
 import { supportsAlignment, supportedLanguages } from '../data/models';
@@ -49,6 +54,7 @@ export function ParameterField({ name }: { name: ParameterKey }) {
       'speech_pad_ms',
     ].includes(name);
   const isText = name === 'initial_prompt' || name === 'hotwords';
+  const profile = name === 'recognition_profile' ? (value ?? DEFAULT_RECOGNITION_PROFILE) : null;
   const save = () => {
     const next = isText ? draft : draft.trim() === '' ? NaN : Number(draft);
     if (!isParameterValue(name, next)) {
@@ -70,7 +76,7 @@ export function ParameterField({ name }: { name: ParameterKey }) {
   const field = (
     <div className={`config-field ${customized ? 'is-custom' : ''}`}>
       <div className="config-field-heading">
-        <label htmlFor={id}>{copy.label}</label>
+        {profile ? <strong id={id}>{copy.label}</strong> : <label htmlFor={id}>{copy.label}</label>}
         <span>{customized ? '自定义' : '默认'}</span>
         {customized && (
           <IconButton label={`恢复${copy.label}默认值`} onClick={() => resetParameter(name)}>
@@ -104,7 +110,30 @@ export function ParameterField({ name }: { name: ParameterKey }) {
           ]}
         />
       )}
-      {name === 'language' ? (
+      {profile ? (
+        <div
+          className="config-recognition-profiles"
+          role="radiogroup"
+          aria-labelledby={id}
+          aria-describedby={`${id}-help`}
+        >
+          {RECOGNITION_PROFILES.map((option) => (
+            <label key={option.id}>
+              <input
+                type="radio"
+                name={id}
+                value={option.id}
+                checked={option.id === profile}
+                onChange={() => setParameter('recognition_profile', option.id)}
+                aria-label={option.label}
+                aria-describedby={`${id}-${option.id}`}
+              />
+              <strong>{option.label}</strong>
+              <small id={`${id}-${option.id}`}>{option.description}</small>
+            </label>
+          ))}
+        </div>
+      ) : name === 'language' ? (
         <RoundedSelect
           label={copy.label}
           id={id}
@@ -159,7 +188,9 @@ export function ParameterField({ name }: { name: ParameterKey }) {
         ))
       )}
       <p id={`${id}-help`}>
-        {copy.help}
+        {profile && profile !== DEFAULT_RECOGNITION_PROFILE && !wordAlignment
+          ? '当前仅常规识别。启用词级时间戳或输出 SRT 后才能复听。'
+          : copy.help}
         {name === 'language' &&
         wordAlignment &&
         typeof value === 'string' &&

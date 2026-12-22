@@ -218,12 +218,42 @@ describe('desktop workspace persistence', () => {
     localStorage.setItem('legacy-draft', JSON.stringify(legacy));
     const restored = loadWorkspaceState('legacy-draft');
     expect(restored?.tasks).toHaveLength(1);
+    expect(hasReusableDraft(restored!.tasks[0]!)).toBe(true);
+    expect(restored?.tasks[0]?.draft?.effectiveParameters).not.toHaveProperty(
+      'recognition_profile',
+    );
     expect(restored?.tasks[0]?.draft?.output).toMatchObject({
       srtEnabled: false,
       preserveSourceMarkdown: false,
       conflictPolicy: 'confirm_overwrite',
     });
   });
+
+  it.each(['smart', 'precision'] as const)(
+    'preserves the frozen %s choice in task history',
+    (profile) => {
+      const overrides = { recognition_profile: profile };
+      const draft = {
+        inputs: [],
+        modelId: preferences.selectedModelId,
+        basePresetId: preferences.selectedPresetId,
+        profileMode: preferences.profileMode,
+        overrides,
+        effectiveParameters: { ...preferences.parameters, ...overrides },
+        subtitleParameters: preferences.subtitleParameters,
+        output: preferences.output,
+      };
+      saveWorkspaceState(
+        preferences,
+        [{ ...runningTask, draft, isCustom: true }],
+        'profile-history',
+      );
+      const restored = loadWorkspaceState('profile-history')!;
+      expect(restored.preferences.overrides).toEqual({});
+      expect(hasReusableDraft(restored.tasks[0]!)).toBe(true);
+      expect(restored.tasks[0]?.draft).toMatchObject(draft);
+    },
+  );
 
   it('round-trips versioned configuration and rejects invalid ranges', () => {
     expect(importPreferences(exportPreferences(preferences))).toEqual(preferences);

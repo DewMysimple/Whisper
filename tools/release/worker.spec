@@ -11,6 +11,8 @@ RELEASE_TOOLS = PROJECT_ROOT / "tools" / "release"
 SOURCE_ROOT = PROJECT_ROOT / "src"
 
 datas = collect_data_files("whisper_subtitle")
+# Offline phonetic candidate search needs the bundled reading dictionaries.
+datas += collect_data_files("pypinyin", includes=["*.json"])
 # jsonschema imports the RFC 3987 grammar when the build environment
 # includes its optional format validators (via the SBOM tooling).
 datas += collect_data_files("rfc3987_syntax", includes=["*.lark"])
@@ -34,7 +36,7 @@ hiddenimports += ["torch", "transformers", "safetensors.torch", "silero_vad.sequ
 datas += collect_data_files("transformers", include_py_files=True, excludes=["models/whisper"])
 datas += collect_data_files("silero_vad", includes=["data/silero_vad_16k_sequence.onnx"])
 for distribution in ("torch", "transformers", "safetensors", "regex", "tqdm", "packaging", "pyyaml",
-                     "silero-vad", "onnxruntime", "numpy", "av"):
+                     "silero-vad", "onnxruntime", "numpy", "av", "pypinyin"):
     datas += copy_metadata(distribution)
 
 for distribution in (
