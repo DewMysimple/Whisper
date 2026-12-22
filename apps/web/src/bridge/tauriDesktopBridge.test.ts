@@ -87,6 +87,36 @@ const DRAFT: TranscriptionDraft = {
 };
 
 describe('TauriDesktopBridge', () => {
+  it('sends only the six original subtitle fields and checks host responses', async () => {
+    const bridge = new TauriDesktopBridge();
+    const source = 'D:\\media\\lesson.srt';
+    const path = 'D:\\media\\lesson.reflow.srt';
+    native.invoke.mockResolvedValueOnce({ path });
+    await expect(bridge.reflowSubtitle(source, DRAFT.subtitleParameters)).resolves.toEqual({
+      path,
+    });
+    expect(native.invoke).toHaveBeenCalledWith('reflow_subtitle', {
+      source,
+      subtitle: {
+        maxCharactersPerLine: 42,
+        maxLinesPerCue: 2,
+        minCueDurationMs: 800,
+        maxCueDurationMs: 7000,
+        maxCharactersPerSecond: 20,
+        cueGapMs: 80,
+      },
+    });
+    native.invoke.mockResolvedValueOnce({ removed: 3 });
+    await expect(bridge.clearSubtitleCache()).resolves.toEqual({ removed: 3 });
+    expect(native.invoke).toHaveBeenCalledWith('clear_subtitle_cache');
+    native.invoke.mockResolvedValueOnce({ path: source });
+    await expect(bridge.reflowSubtitle(source, DRAFT.subtitleParameters)).rejects.toThrow(
+      '有效的新字幕路径',
+    );
+    native.invoke.mockResolvedValueOnce({ removed: -1 });
+    await expect(bridge.clearSubtitleCache()).rejects.toThrow('有效的缓存清理结果');
+  });
+
   beforeEach(() => {
     native.handlers.clear();
     native.dragHandler = undefined;

@@ -58,17 +58,33 @@ def test_chinese_segment_merging_uses_chinese_sentence_endings():
 
 def test_strategy_chains_compose_language_normalization_and_repetition_steps():
     english = apply_strategy(
-        "english_anti_hallucination", ["hello youtube", "hello youtube"]
+        "english_anti_hallucination", ["hello youtube"] * 4
     )
     chinese = apply_strategy(
         "chinese_anti_hallucination",
-        ["谢谢观看谢谢观看谢谢观看", "谢谢观看谢谢观看谢谢观看"],
+        ["谢谢观看" * 4] * 4,
     )
 
     assert english == ["Hello YouTube."]
     assert chinese == ["谢谢观看。"]
     assert apply_strategy("english_standard", ["hello"]) == ["Hello."]
     assert apply_strategy("chinese_standard", ["你好,世界"]) == ["你好，世界。"]
+
+
+def test_loop_filter_preserves_separate_recordings_and_only_removes_shared_time_loops():
+    spans = [(0.0, 1.0)] * 4 + [(1.0, 2.0), (2.0, 3.0)] + [(4.0, 5.0)] * 4
+    lines = ["hello youtube"] * len(spans)
+    assert apply_strategy("english_anti_hallucination", lines, spans=spans) == [
+        "Hello YouTube."
+    ] * 4
+    assert apply_strategy("english_standard", lines, spans=spans) == [
+        "Hello YouTube."
+    ] * len(lines)
+
+
+def test_loop_filter_rejects_disconnected_timing_evidence():
+    with pytest.raises(ValueError, match="time span"):
+        apply_strategy("chinese_anti_hallucination", ["再来一次"], spans=[])
 
 
 def test_all_strategies_simplify_chinese_remove_replacement_chars_and_preserve_mixed_language():

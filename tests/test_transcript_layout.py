@@ -114,19 +114,37 @@ def test_markdown_groups_three_sentences_and_honours_real_long_pauses():
     )
 
 
+@pytest.mark.parametrize("separator", ["，", "。", ""])
+def test_three_repetitions_inside_one_unaligned_window_survive_txt_and_markdown(separator):
+    phrase = "保存好原始文件"
+    source = "重要的事情说三遍。" + separator.join([phrase] * 3) + "。对，对，对，这样就可以了。"
+    document = build_transcript_document(
+        [segment(source, 0.0, 13.55)], "zh", "chinese_anti_hallucination"
+    )
+    for rendered in (document.txt_content, document.markdown_content):
+        assert rendered.replace("\n", "") == source
+
+
+def test_distinct_segment_times_protect_even_long_repetitions():
+    segments = [segment("请再说一遍。", n, n + 1.0) for n in range(5)]
+    document = build_transcript_document(segments, "zh", "chinese_anti_hallucination")
+    assert document.txt_content == "请再说一遍。\n" * 5
+    assert [(unit.start, unit.end) for unit in document.units] == [
+        (item.start, item.end) for item in segments
+    ]
+
+
 def test_anti_hallucination_keeps_timing_and_paragraph_after_removed_duplicates():
     document = build_transcript_document(
         [
-            segment("谢谢观看。", 0.0, 0.5),
-            segment("谢谢观看。", 0.6, 1.0),
-            segment("谢谢观看。", 1.1, 1.5),
+            segment("谢谢观看。" * 4, 0.0, 1.5),
             segment("新的内容。", 3.3, 4.0),
         ],
         "zh",
         "chinese_anti_hallucination",
     )
 
-    assert document.source_unit_count == 4
+    assert document.source_unit_count == 5
     assert [unit.text for unit in document.units] == ["谢谢观看。", "新的内容。"]
     assert document.units[0].end == 1.5
     assert document.units[0].paragraph_break_after is True

@@ -6,6 +6,7 @@ import { isParameterValue, PARAMETER_RULES } from '../state/parameterValidation'
 import { useWorkspace } from '../state/workspace';
 import { supportsAlignment, supportedLanguages } from '../data/models';
 import { IconButton } from './Button';
+import { ProjectGlossary } from './ProjectGlossary';
 import { RoundedSelect } from './RoundedSelect';
 
 const languageNames = new Intl.DisplayNames(['zh-CN'], { type: 'language' });
@@ -66,7 +67,7 @@ export function ParameterField({ name }: { name: ParameterKey }) {
     'aria-describedby': `${id}-help`,
     'aria-invalid': Boolean(error),
   };
-  return (
+  const field = (
     <div className={`config-field ${customized ? 'is-custom' : ''}`}>
       <div className="config-field-heading">
         <label htmlFor={id}>{copy.label}</label>
@@ -85,8 +86,11 @@ export function ParameterField({ name }: { name: ParameterKey }) {
           onChange={(mode) => {
             if (mode === 'auto') {
               setEditingEmpty(false);
+              setError('');
+              setDraft('');
               setParameter(name, null);
             } else if (isText) {
+              if (value !== null || editingEmpty) return;
               setEditingEmpty(true);
               setDraft('');
             } else {
@@ -170,5 +174,16 @@ export function ParameterField({ name }: { name: ParameterKey }) {
         </p>
       )}
     </div>
+  );
+  if (name !== 'hotwords') return field;
+  return (
+    <>
+      {field}
+      <ProjectGlossary
+        current={typeof value === 'string' ? value : ''}
+        manualError={Boolean(error)}
+        onApply={(text) => setParameter('hotwords', text)}
+      />
+    </>
   );
 }

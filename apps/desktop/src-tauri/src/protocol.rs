@@ -18,6 +18,8 @@ pub const COMMAND_METHODS: &[&str] = &[
     "transcription.start",
     "transcription.cancel",
     "transcription.cancel_start",
+    "subtitle.reflow",
+    "subtitle.cache_clear",
     "worker.shutdown",
 ];
 
@@ -128,12 +130,29 @@ fn validate_event(message: &Map<String, Value>) -> Result<(), ProtocolError> {
         "command.completed" => {
             require_identifier_field(message, "request_id")?;
             exact_fields(data, &["method", "result"], &[], "command.completed data")?;
-            require_allowed_string(data, "method", COMMAND_METHODS)?;
-            require_object(
+            let method = require_allowed_string(data, "method", COMMAND_METHODS)?;
+            let result = require_object(
                 data.get("result")
                     .ok_or_else(|| invalid("command.completed result is required"))?,
                 "command.completed result",
             )?;
+            match method {
+                "subtitle.reflow" => {
+                    exact_fields(result, &["path"], &[], "subtitle.reflow result")?;
+                    require_nonempty_string(result, "path")?;
+                    if !result["path"]
+                        .as_str()
+                        .is_some_and(|path| path.to_ascii_lowercase().ends_with(".srt"))
+                    {
+                        return Err(invalid("subtitle.reflow result must be an SRT path"));
+                    }
+                }
+                "subtitle.cache_clear" => {
+                    exact_fields(result, &["removed"], &[], "subtitle.cache_clear result")?;
+                    require_nonnegative_integer(result, "removed")?;
+                }
+                _ => {}
+            }
         }
         "media.inspection_progress" => {
             require_identifier_field(message, "request_id")?;

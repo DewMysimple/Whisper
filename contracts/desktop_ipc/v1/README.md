@@ -65,9 +65,43 @@ The [IPC schema](desktop_ipc.schema.json) defines the message format.
 - `model.unload` (v1 compatibility)
 - `transcription.start`
 - `transcription.cancel`
+- `subtitle.reflow`
+- `subtitle.cache_clear`
 - `worker.shutdown`
 
 `transcription.cancel_start` is an optional preparation control. The Host uses it only after `system.health` reports `start_cancellation_version: 1`. It takes `start_request_id` and acknowledges whether the Worker registered cancellation. The original start request still resolves with `task.queued` if it has already been admitted, or a `request.invalid` error with `data.exception: "StartCancelled"` once an accepted cancellation reaches a safe boundary. Older Workers continue the original start flow. This capability is advertised in the extensible health result so older strict `worker.ready` decoders can connect to newer Workers.
+
+### Subtitle reflow and local cache
+
+Both subtitle commands complete through request-correlated
+`command.completed` events. They run without loading a model, reading source
+media, starting a transcription task or changing task history.
+
+The optional subtitle commands are invoked by name by the paired Host. They
+are omitted from the initial `worker.ready` methods to preserve startup with
+older readers that validate the original method list strictly. They require
+an idle Worker and do not load an ASR model.
+
+`subtitle.reflow` accepts an existing absolute local SRT path in `source` and
+all six `SubtitleParameters` fields in `subtitle`. The minimum cue duration must
+be at most the maximum. The Host checks the SRT structure and rejects links,
+network paths and non-files. The Worker verifies that the original SRT still
+matches its cached word timings. On success, it creates a new SRT next to the
+source and returns `{"path":"…"}` in `data.result`. The caller cannot supply a
+destination. Missing, expired or mismatched entries produce an error and
+leave existing subtitles unchanged.
+
+`subtitle.cache_clear` takes `{}` and returns `{"removed":0}` or another
+non-negative integer count in `data.result`. Only verified local timing cache
+entries are eligible for removal. Media, exported SRTs, models and unrelated
+files are preserved.
+
+The Tauri bridge exposes `reflow_subtitle({source, subtitle})` and
+`clear_subtitle_cache()`. It uses the same camelCase subtitle fields as
+`start_transcription`, translates them to snake_case for IPC and returns the
+result object directly.
+
+### Media inspection
 
 `system.health` may report `media_inspection_version: 1`. A matching Host may
 then send `media.inspect` with `progressive: true`. That request yields

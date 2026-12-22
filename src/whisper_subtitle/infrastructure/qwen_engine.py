@@ -7,12 +7,14 @@ import importlib
 import logging
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from itertools import chain
 from typing import Any
 
 from ..domain.alignment import AlignmentError, aligned_words
 from ..domain.backend_parameters import QWEN_ALIGNMENT_LANGUAGES, QWEN_LANGUAGES, qwen_defaults
 from ..domain.models import MODELS_BY_ID
+from ..domain.window_context import prefer_review, recognition_prompt, reconcile_overlap, review_reason
 from ..domain.transcription import (
     InferenceTimings,
     TranscribedSegment,
@@ -22,6 +24,7 @@ from ..domain.transcription import (
 )
 from ..paths import ModelLocation
 from .audio_chunks import SAMPLE_RATE, decode_media, retry_boundary, speech_windows
+from .qwen_batch import batch_capacity, window_groups
 from ..domain.execution import HardwareInfo
 from .torch_hardware import load_torch
 
@@ -29,10 +32,19 @@ from .torch_hardware import load_torch
 _LOGGER = logging.getLogger(__name__)
 _MIN_RETRY_WINDOW_SAMPLES = SAMPLE_RATE
 _MAX_WINDOW_RETRY_DEPTH = 5
+_TOKEN_LIMIT_MESSAGE = "Qwen 转录达到 token 上限，当前音频窗口需要拆分重试"
 
 
 class QwenTokenLimitError(ValueError):
     """A generated window exhausted its token budget without an end marker."""
+
+
+@dataclass(frozen=True, slots=True)
+class _SharedAlignment:
+    location: ModelLocation
+    path: str
+    model: Any
+    processor: Any
 
 
 class QwenASREngine:
@@ -63,9 +75,28 @@ class QwenASREngine:
         return cls(model, processor, hardware=hardware, location=location,
                    model_name=model_name, torch=torch, transformers=transformers)
 
+    def shared_alignment(self, model_name: str) -> _SharedAlignment | None:
+        target = MODELS_BY_ID.get(model_name)
+        if (self._aligner is None or target is None
+                or target.companion_id != MODELS_BY_ID[self.model_name].companion_id):
+            return None
+        return _SharedAlignment(self.location, self._aligner_path, self._aligner, self._aligner_processor)
+
+    def reuse_alignment(self, shared: _SharedAlignment) -> None:
+        if (shared.location != self.location or self._model.device != shared.model.device
+                or self._model.dtype != shared.model.dtype):
+            return
+        path = self.location.find_model(MODELS_BY_ID[self.model_name].companion_id)
+        if path is not None and str(path) == shared.path:
+            self._aligner_path = shared.path
+            self._aligner = shared.model
+            self._aligner_processor = shared.processor
+            _LOGGER.info("Qwen shared alignment model reused")
+
     def _load_aligner(self):
         if self._aligner is None:
             path = str(self.location.require_model(MODELS_BY_ID[self.model_name].companion_id))
+            self._aligner_path = path
             self._aligner_processor = self._transformers.Qwen3ASRProcessor.from_pretrained(path, local_files_only=True)
             self._aligner = self._transformers.Qwen3ASRForTokenClassification.from_pretrained(
                 path, local_files_only=True, dtype=self._model.dtype, attn_implementation="sdpa",
@@ -172,7 +203,7 @@ class QwenASREngine:
             generated.shape[1] >= params["max_new_tokens"]
             and int(generated[0, -1]) not in (eos or [])
         ):
-            raise QwenTokenLimitError("Qwen 转录达到 token 上限，当前音频窗口需要拆分重试")
+            raise QwenTokenLimitError(_TOKEN_LIMIT_MESSAGE)
         parsed = self._processor.decode(generated, return_format="parsed")[0]
         text = parsed["transcription"].strip()
         detected = parsed.get("language") or params["language"]
@@ -201,24 +232,138 @@ class QwenASREngine:
         )[0]
         return aligned_words(text, stamps, offset=offset, duration=duration)
 
+    # Internal experiment control, deliberately outside presets and IPC.
+    _batch_size_override: int | None = None
+
+    def _recognize_batch(self, chunks, params, prompt, *, cancelled, timings):
+        """Generate once, then decode each row only through its own first EOS."""
+        self._check_cancelled(cancelled)
+        with self._inference_threads():
+            with timings.measure("prepare_inputs") if timings else nullcontext():
+                inputs = self._processor.apply_transcription_request(
+                    audio=chunks, language=QWEN_LANGUAGES.get(params["language"]), prompt=prompt,
+                ).to(self._model.device, self._model.dtype)
+            self._check_cancelled(cancelled)
+            generated = self._generate(inputs, params, cancelled=cancelled, timings=timings)
+        with timings.measure("decode_generated") if timings else nullcontext():
+            if generated.shape[0] != len(chunks) or not 0 < generated.shape[1] <= params["max_new_tokens"]:
+                raise ValueError("Unexpected Qwen batch output shape")
+            generated = generated.cpu()
+            eos = self._model.generation_config.eos_token_id
+            eos_ids = {eos} if isinstance(eos, int) else set(eos or ())
+            results = []
+            for index, tokens in enumerate(generated.tolist()):
+                self._check_cancelled(cancelled)
+                stop = next((i + 1 for i, token in enumerate(tokens) if token in eos_ids), None)
+                if stop is None:
+                    if len(tokens) < params["max_new_tokens"]:
+                        raise ValueError("Qwen batch ended unexpectedly without EOS")
+                    # A fresh exception carries no traceback or batch tensors.
+                    results.append(QwenTokenLimitError(_TOKEN_LIMIT_MESSAGE))
+                else:
+                    results.append(self._parse_generation(generated[index:index + 1, :stop], params))
+            return results
+
+    def _try_batch(self, audio, group, params, prompts, cancelled, timings):
+        """Return only a complete group. Leave failed tensor frames before retry."""
+        count = len(group)
+        if timings:
+            timings.batch_calls += 1
+            timings.batch_sizes[str(count)] = timings.batch_sizes.get(str(count), 0) + 1
+        try:
+            rows = self._recognize_batch(
+                [audio[start:end] for start, end in group], params, prompts,
+                cancelled=cancelled, timings=timings,
+            )
+            if len(rows) != count:
+                raise ValueError("Incomplete Qwen batch")
+            return rows
+        except TranscriptionCancelled:
+            raise
+        except (RuntimeError, ValueError, MemoryError) as exc:
+            if timings:
+                timings.batch_fallbacks += 1
+            _LOGGER.warning("Qwen batch of %d reverted to serial inference (%s)", count, type(exc).__name__)
+        return None
+
+    def _window_prompt(self, audio, start, end, params, previous, explicit):
+        prompt = recognition_prompt(params, previous, start / SAMPLE_RATE)
+        if prompt != explicit and not self._has_context_audio(audio, start, end):
+            return explicit
+        return prompt
+
     def _segments(
         self, audio: Any, params: Mapping[str, Any], info: TranscriptionInfo,
         *, cancelled: Callable[[], bool] | None = None,
     ) -> Iterator[TranscribedSegment]:
         self._check_cancelled(cancelled)
-        prompt = "\n".join(
-            str(params[key]) for key in ("initial_prompt", "hotwords") if params.get(key)
-        ) or None
-        for start, end in self._speech_windows(audio, params, info):
-            yield from self._window_segments(
-                audio, start, end, params, prompt, info, cancelled=cancelled,
-            )
+        previous = None
+        explicit = recognition_prompt(params)
+        timings = info.inference_timings
+        capacity = batch_capacity(
+            self._torch, self.hardware, override=self._batch_size_override,
+            samples=len(audio), prompt_length=len(explicit or ""),
+            pending_alignment=params["word_timestamps"] and self._aligner is None,
+        )
+        windows = self._speech_windows(audio, params, info)
+        for group in window_groups(windows, capacity, adaptive=self._batch_size_override is None):
+            self._check_cancelled(cancelled)
+            first_prompt = self._window_prompt(audio, *group[0], params, previous, explicit)
+            rows = None
+            if capacity > 1 and len(group) > 1:
+                # Only the first row already knows its resolved predecessor.
+                prompts = [first_prompt] + [explicit] * (len(group) - 1)
+                rows = self._try_batch(audio, group, params, prompts, cancelled, timings)
+                if rows is None:
+                    self._check_cancelled(cancelled)
+                    capacity = 1  # Avoid repeated allocation failures for this file.
+                    gc.collect()
+                    with self._torch.cuda.device(self.hardware.device_index):
+                        self._torch.cuda.empty_cache()
+            for index, (start, end) in enumerate(group):
+                self._check_cancelled(cancelled)
+                prompt = first_prompt if index == 0 else self._window_prompt(
+                    audio, start, end, params, previous, explicit,
+                )
+                if timings and prompt != explicit:
+                    timings.context_windows += 1
+                recognition = rows[index] if rows is not None else None
+                if index and recognition is not None and prompt != explicit:
+                    # Discard a speculative result (including token exhaustion)
+                    # before review, alignment, language detection or output.
+                    recognition = None
+                    if timings:
+                        timings.batch_prompt_retries += 1
+                for segment in self._window_segments(
+                    audio, start, end, params, prompt, info, cancelled=cancelled, recognition=recognition,
+                ):
+                    resolved = reconcile_overlap(previous, segment)
+                    if timings and resolved is not segment:
+                        timings.overlap_removed_words += len(segment.words or ()) - (
+                            len(resolved.words or ()) if resolved else 0
+                        )
+                    if resolved is not None:
+                        previous = resolved
+                        yield resolved
+
+    @staticmethod
+    def _has_context_audio(audio: Any, start: int, end: int) -> bool:
+        """A gap can be internal to a selected window, especially with VAD off."""
+        import numpy as np
+
+        margin = 3 * SAMPLE_RATE // 2
+        for edge in (audio[max(0, start - margin):start], audio[start:min(end, start + margin)]):
+            if not len(edge) or np.max(np.abs(edge)) < 0.001:
+                return False
+        return True
 
     @staticmethod
     def _speech_windows(audio: Any, params: Mapping[str, Any], info: TranscriptionInfo) -> Iterator[tuple[int, int]]:
         windows = iter(speech_windows(
             audio, chunk_length=params["chunk_length"],
             vad_filter=params["vad_filter"], vad_parameters=params["vad_parameters"],
+            # Reconcile a forced cut only when both windows have measured words.
+            overlap_ms=240 if params["word_timestamps"] else 0,
         ))
         timings = info.inference_timings
         while True:
@@ -230,6 +375,47 @@ class QwenASREngine:
                 timings.window_count += 1
                 timings.selected_window_seconds += (window[1] - window[0]) / SAMPLE_RATE
             yield window
+
+    def _review(self, chunk, params, prompt, recognition, cancelled, timings):
+        """Bounded, local second opinion before alignment. No synthesized words."""
+        text, detected, code = recognition
+        duration = len(chunk) / SAMPLE_RATE
+        reason = review_reason(text, duration)
+        if not reason or duration < 2:
+            return recognition
+        base = recognition_prompt(params)
+        if reason == "empty" and prompt == base:
+            return recognition
+        if timings:
+            timings.review_count += 1
+        # Never re-use a potentially misleading inferred hint during review.
+        try:
+            if prompt != base:
+                candidate, language, lang_code = self._recognize_chunk(
+                    chunk, params, base, cancelled=cancelled, timings=timings,
+                )
+                if code is not None and code != lang_code:
+                    return recognition
+            else:
+                split = retry_boundary(chunk, 0, len(chunk), _MIN_RETRY_WINDOW_SAMPLES)
+                parts = []
+                for piece in (chunk[:split], chunk[split:]):
+                    self._check_cancelled(cancelled)
+                    result, _, language_code = self._recognize_chunk(
+                        piece, params, base, cancelled=cancelled, timings=timings,
+                    )
+                    if not result or language_code != code:
+                        return recognition
+                    parts.append(result)
+                language, lang_code = detected, code
+                candidate = ("" if code in {"zh", "yue", "ja"} else " ").join(parts)
+        except QwenTokenLimitError:
+            return recognition
+        if not prefer_review(text, candidate, duration, params.get("hotwords")):
+            return recognition
+        if timings:
+            timings.accepted_reviews += 1
+        return candidate, language, lang_code
 
     def _window_segments(
         self, audio: Any, start: int, end: int, params: Mapping[str, Any],
@@ -246,7 +432,9 @@ class QwenASREngine:
             with self._inference_threads(), retry_clock:
                 chunk = audio[start:end]
                 if isinstance(recognition, QwenTokenLimitError):
-                    raise recognition
+                    # The outer group retains its marker. Giving the marker a
+                    # traceback would keep this frame and the full PCM alive.
+                    raise QwenTokenLimitError(str(recognition))
                 if recognition is None:
                     recognition_options = {}
                     if cancelled is not None:
@@ -254,6 +442,9 @@ class QwenASREngine:
                     if timings is not None:
                         recognition_options["timings"] = timings
                     recognition = self._recognize_chunk(chunk, params, prompt, **recognition_options)
+                self._check_cancelled(cancelled)
+                if not retry_depth:
+                    recognition = self._review(chunk, params, prompt, recognition, cancelled, timings)
                 text, detected, code = recognition
                 self._check_cancelled(cancelled)
                 words = None

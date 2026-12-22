@@ -403,6 +403,8 @@ export interface DesktopBridge {
   inspectOutputPaths(paths: string[]): Promise<OutputPathStatus[]>;
   revealOutput(path: string): Promise<void>;
   openOutputDirectory(path: string): Promise<void>;
+  reflowSubtitle(source: string, subtitle: SubtitleParameters): Promise<{ path: string }>;
+  clearSubtitleCache(): Promise<{ removed: number }>;
   readOutputPreview(path: string): Promise<OutputPreview>;
   copyWorkerLogs(content: string): Promise<void>;
   exportWorkerLogs(content: string): Promise<string | null>;

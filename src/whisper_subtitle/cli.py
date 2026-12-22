@@ -1,6 +1,7 @@
 """Unified command-line interface for Whisper."""
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ from .domain.presets import (
 )
 from .paths import MODEL_DIR_ENV
 from .domain.models import DEFAULT_MODEL_ID, SUPPORTED_MODEL_IDS
+from .domain.subtitle_styles import SUBTITLE_STYLE_IDS, subtitle_style
 
 
 def _configure_cli_encoding():
@@ -39,6 +41,15 @@ def _build_parser():
         epilog="示例: transcribe 课程 -o 结果 --format md,srt --preserve-tree --preset cn2 --dry-run",
     )
     _batch_options(transcribe)
+    _subtitle_options(transcribe, "--subtitle-style")
+    reflow = subparsers.add_parser(
+        "reflow", help="复用原 SRT 的逐词缓存，另存新字幕",
+        description="读取原字幕和本机的逐词缓存。无需源媒体或模型，已有文件不会被覆盖。",
+    )
+    reflow.add_argument("source", type=Path, help="未移动、未编辑的原 SRT 文件")
+    reflow.add_argument("-o", "--output", type=Path, help="新 SRT 路径，省略时在原目录自动命名")
+    _subtitle_options(reflow, "--style")
+    subparsers.add_parser("clear-subtitle-cache", help="清理当前用户的字幕重排缓存，保留已导出的字幕")
     watch = subparsers.add_parser("watch", help="前台监听目录，等待媒体稳定后增量处理")
     _batch_options(watch)
     watch.add_argument("--stable-seconds", type=float, default=10, help="大小和修改时间稳定秒数")
@@ -57,6 +68,34 @@ def _build_parser():
     worker.add_argument("--model-idle-timeout", type=float, default=900, metavar="SECONDS",
                         help="模型空闲释放秒数（默认: 900）")
     return parser
+
+
+def _subtitle_json(text):
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("字幕参数重复")
+        return dict(pairs)
+
+    try:
+        custom = json.loads(text, object_pairs_hook=unique)
+    except (ValueError, RecursionError) as exc:
+        raise argparse.ArgumentTypeError("字幕参数必须是键名唯一的 JSON 对象") from exc
+    if not isinstance(custom, dict):
+        raise argparse.ArgumentTypeError("字幕参数必须是 JSON 对象")
+    return custom
+
+
+def _subtitle_options(parser, flag):
+    parser.add_argument(flag, dest="subtitle_style", choices=SUBTITLE_STYLE_IDS,
+                        help="SRT 风格，转录时须在 --format 中包含 srt" if flag == "--subtitle-style"
+                        else "重排风格，默认 standard")
+    parser.add_argument("--subtitle-options", type=_subtitle_json, metavar="JSON",
+                        help="自定义字幕参数对象，省略风格时自动选 custom")
+
+
+def _resolve_style(args, language):
+    style = args.subtitle_style or ("custom" if args.subtitle_options is not None else "standard")
+    return subtitle_style(style, language, args.subtitle_options)
 
 
 def _batch_options(transcribe):
@@ -103,11 +142,13 @@ def _run_transcribe(args):
     if args.model_dir:
         os.environ[MODEL_DIR_ENV] = args.model_dir
     try:
+        styled = args.subtitle_style is not None or args.subtitle_options is not None
         if (args.format is not None or args.dry_run or args.preserve_tree or args.skip_existing
-                or args.resume or args.on_conflict or args.report):
+                or args.resume or args.on_conflict or args.report or styled):
             from .automation.console import options, run
             try:
-                automation_request = options(args)
+                layout = _resolve_style(args, preset.format_language) if styled else None
+                automation_request = options(args, subtitle_options=layout)
             except (ValueError, OSError) as exc:
                 _build_parser().error(str(exc))
             return run(args, automation_request)
@@ -118,6 +159,33 @@ def _run_transcribe(args):
                 os.environ.pop(MODEL_DIR_ENV, None)
             else:
                 os.environ[MODEL_DIR_ENV] = previous_model_dir
+
+
+def _run_subtitle_command(args, parser):
+    from .infrastructure.transcript_cache import clear_transcript_cache, load_transcript
+
+    try:
+        if args.command == "clear-subtitle-cache":
+            print(f"已清理 {clear_transcript_cache()} 条字幕缓存")
+            return 0
+        from .application import reflow
+        from .automation.planning import local
+
+        source = local(args.source.absolute())
+        language = load_transcript(source).format_language
+        try:
+            layout = _resolve_style(args, language)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if args.output is None:
+            target = reflow.export_sibling_srt(source, layout)
+        else:
+            target = reflow.export_cached_srt(source, local(args.output.absolute()), layout)
+        print(target)
+        return 0
+    except (ValueError, OSError) as exc:
+        print(f"字幕操作失败：{exc}", file=sys.stderr)
+        return 1
 
 
 def _run_check():
@@ -143,6 +211,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "transcribe":
         return _run_transcribe(args)
+    if args.command in ("reflow", "clear-subtitle-cache"):
+        return _run_subtitle_command(args, parser)
     if args.command in ("watch", "mcp"):
         try:
             if args.command == "mcp":

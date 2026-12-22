@@ -1,64 +1,70 @@
-"""Pure sentence-level and Chinese intra-sentence repetition cleanup."""
+"""Conservative cleanup of exact Qwen decoding loops."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import re
 
 
-_INNER_REPETITION_PATTERN = re.compile(r"([\u4e00-\u9fa5]{2,6})\1{2,}")
+# A speaker may intentionally repeat a phrase two or three times. Without
+# independent timings, require at least four copies of the same fragment.
+_MIN_LOOP_COPIES = 4
+_ADDITIONAL_COPIES = "{%d,}" % (_MIN_LOOP_COPIES - 1)
+_INNER_REPETITION_PATTERN = re.compile(
+    r"(?P<phrase>[\u3400-\u9fff]{2,6}?)(?P=phrase)" + _ADDITIONAL_COPIES
+)
 _PHRASE_REPETITION_PATTERN = re.compile(
-    r"(?P<phrase>[\u3400-\u9fff]{4,32})"
-    r"(?:[\s，,。.!！？?；;：:、]*?(?P=phrase)){2,}"
+    r"(?P<phrase>[\u3400-\u9fff]{4,32}?)"
+    r"(?:[\s，,。.!！？?；;：:、]*(?P=phrase))" + _ADDITIONAL_COPIES
 )
 _ENGLISH_PHRASE_REPETITION_PATTERN = re.compile(
-    r"(?P<phrase>\b[\w’'-]+(?:\s+[\w’'-]+){1,7})"
-    r"(?:[\s,.!?;:]+(?P=phrase)){2,}",
+    r"(?P<phrase>\b[\w’'-]+(?:\s+[\w’'-]+){1,7}?)"
+    r"(?:[\s,.!?;:]+(?P=phrase)(?![\w’'-]))" + _ADDITIONAL_COPIES,
     re.IGNORECASE,
 )
 
 
+def _keep_emphasis(match: re.Match[str]) -> str:
+    phrase = match["phrase"]
+    # A sustained syllable or laughter is not a repeated multi-character phrase.
+    return match[0] if len(set(phrase)) == 1 else phrase
+
+
 def clean_inner_repetition(text: str) -> str:
-    """Collapse a 2-6 Chinese-character fragment repeated at least three times."""
-    if not text:
-        return text
-    previous = None
-    while previous != text:
-        previous = text
-        text = _INNER_REPETITION_PATTERN.sub(r"\1", text)
-    return text
+    """Collapse uninterrupted loops of a short Chinese fragment."""
+    return _INNER_REPETITION_PATTERN.sub(_keep_emphasis, text)
 
 
 def clean_phrase_repetition(text: str) -> str:
-    """Collapse exact long Chinese or English phrase loops repeated 3+ times."""
-    if not text:
-        return text
-    previous = None
-    while previous != text:
-        previous = text
-        text = _PHRASE_REPETITION_PATTERN.sub(r"\g<phrase>", text)
-        text = _ENGLISH_PHRASE_REPETITION_PATTERN.sub(r"\g<phrase>", text)
-    return text
+    """Collapse exact Chinese or English phrase loops, preserving short repeats."""
+    text = _PHRASE_REPETITION_PATTERN.sub(_keep_emphasis, text)
+    return _ENGLISH_PHRASE_REPETITION_PATTERN.sub(r"\g<phrase>", text)
 
 
-def clean_repetition(lines):
-    """Preserve one item from every consecutive run, including repeated tails."""
-    if not lines:
-        return lines
+def repetition_mask(
+    lines: Sequence[str], spans: Sequence[tuple[float, float]] | None = None
+) -> list[bool]:
+    """Keep independent spoken intervals even if their normalized text matches."""
+    if spans is not None and len(spans) != len(lines):
+        raise ValueError("each line must have one time span")
+    keep = [True] * len(lines)
+    start = 0
+    for index in range(1, len(lines) + 1):
+        if index < len(lines) and lines[index] == lines[start]:
+            if spans is None:
+                continue
+            left_start, left_end = spans[index - 1]
+            right_start, right_end = spans[index]
+            # Sentence splitting can assign a single source interval to many
+            # lines. Only advancing, non-overlapping timings prove separation.
+            if not left_start < left_end <= right_start < right_end:
+                continue
+        if index - start >= _MIN_LOOP_COPIES:
+            keep[start + 1 : index] = [False] * (index - start - 1)
+        start = index
+    return keep
 
-    count = len(lines)
-    if count >= 4:
-        last = lines[-1]
-        if all(line == last for line in lines[-4:]):
-            index = count - 1
-            while index > 0 and lines[index - 1] == last:
-                index -= 1
-            lines = lines[: index + 1]
 
-    if not lines:
-        return lines
-    cleaned = [lines[0]]
-    for line in lines[1:]:
-        if line == cleaned[-1]:
-            continue
-        cleaned.append(line)
-    return cleaned
+def clean_repetition(lines: Sequence[str]) -> list[str]:
+    """Remove only consecutive loops without independent timing evidence."""
+    return [line for line, keep in zip(lines, repetition_mask(lines)) if keep]

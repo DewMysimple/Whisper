@@ -583,7 +583,7 @@ function parseParameterProfiles(value: unknown): ParameterProfiles | null {
   return profiles;
 }
 
-function isSubtitleParameters(value: unknown): value is SubtitleParameters {
+export function isSubtitleParameters(value: unknown): value is SubtitleParameters {
   if (!isRecord(value)) return false;
   return (
     isNumberInRange(value.max_characters_per_line, 8, 84, true) &&

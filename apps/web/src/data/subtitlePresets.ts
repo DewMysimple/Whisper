@@ -1,4 +1,6 @@
 import type { PresetId, SubtitleParameters } from '../contracts/desktop';
+import { getPreset, PRESETS } from './presets';
+import { SUBTITLE_STYLES } from './subtitleStyles.generated';
 
 export interface SubtitlePresetDefinition {
   id: `srt_${PresetId}`;
@@ -9,48 +11,55 @@ export interface SubtitlePresetDefinition {
   subtitleParameters: SubtitleParameters;
 }
 
-const COMMON_SUBTITLE_PARAMETERS = {
-  max_lines_per_cue: 1,
-  min_cue_duration_ms: 800,
-  max_cue_duration_ms: 7000,
-  max_characters_per_second: 20,
-  cue_gap_ms: 80,
-} as const;
+export type SubtitleStyleId = (typeof SUBTITLE_STYLES)[number]['id'] | 'custom';
 
-export const SUBTITLE_PRESETS: SubtitlePresetDefinition[] = [
-  {
-    id: 'srt_cn',
-    basePresetId: 'cn',
-    label: '中文转录',
-    language: '中文',
-    summary: '单行字幕 · 每行 18 字',
-    subtitleParameters: { ...COMMON_SUBTITLE_PARAMETERS, max_characters_per_line: 18 },
-  },
-  {
-    id: 'srt_cn2',
-    basePresetId: 'cn2',
-    label: '中文防幻觉',
-    language: '中文',
-    summary: '关闭上下文并清理重复字幕',
-    subtitleParameters: { ...COMMON_SUBTITLE_PARAMETERS, max_characters_per_line: 18 },
-  },
-  {
-    id: 'srt_en_v1',
-    basePresetId: 'en_v1',
-    label: '英文转录',
-    language: 'English',
-    summary: 'One line · 42 characters',
-    subtitleParameters: { ...COMMON_SUBTITLE_PARAMETERS, max_characters_per_line: 42 },
-  },
-  {
-    id: 'srt_en_v2',
-    basePresetId: 'en_v2',
-    label: '英文防幻觉',
-    language: 'English',
-    summary: 'Tighter thresholds and repeat cleanup',
-    subtitleParameters: { ...COMMON_SUBTITLE_PARAMETERS, max_characters_per_line: 42 },
-  },
+export const STYLE_OPTIONS = [
+  ...SUBTITLE_STYLES.map(({ id, label }) => ({ id, label })),
+  { id: 'custom', label: '自定义' } as const,
 ];
+
+function language(id: PresetId) {
+  return getPreset(id).language === '中文' ? 'zh' : 'en';
+}
+
+const subtitlesCopy: Record<PresetId, string> = {
+  cn: '中文断句与标点',
+  cn2: '中文排版与重复清理',
+  en_v1: '英文断句与大小写',
+  en_v2: '英文排版与重复清理',
+};
+
+export const SUBTITLE_PRESETS: SubtitlePresetDefinition[] = PRESETS.map((preset) => ({
+  id: `srt_${preset.id}`,
+  basePresetId: preset.id,
+  label: preset.label,
+  language: preset.language,
+  summary: subtitlesCopy[preset.id],
+  subtitleParameters: { ...SUBTITLE_STYLES[0][language(preset.id)] },
+}));
+
+// The six numeric parameters remain the only persisted layout and task snapshot.
+export function subtitleStyleFor(id: PresetId, parameters: SubtitleParameters): SubtitleStyleId {
+  const lang = language(id);
+  return (
+    SUBTITLE_STYLES.find((style) =>
+      Object.entries(style[lang]).every(
+        ([key, value]) => parameters[key as keyof SubtitleParameters] === value,
+      ),
+    )?.id ?? 'custom'
+  );
+}
+
+export function subtitleLayout(
+  id: PresetId,
+  style: SubtitleStyleId,
+  custom: SubtitleParameters,
+): SubtitleParameters {
+  if (style === 'custom') return { ...custom };
+  const definition = SUBTITLE_STYLES.find((item) => item.id === style);
+  if (!definition) throw new Error('未知字幕风格');
+  return { ...definition[language(id)] };
+}
 
 export function getSubtitlePreset(basePresetId: PresetId): SubtitlePresetDefinition {
   const preset = SUBTITLE_PRESETS.find((item) => item.basePresetId === basePresetId);

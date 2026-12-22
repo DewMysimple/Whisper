@@ -29,6 +29,8 @@
         "transcription.start",
         "transcription.cancel",
         "transcription.cancel_start",
+        "subtitle.reflow",
+        "subtitle.cache_clear",
         "worker.shutdown"
       ]
     },
@@ -263,6 +265,36 @@
         "cue_gap_ms": { "type": "integer", "minimum": 0, "maximum": 1000 }
       }
     },
+    "SubtitlePath": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z]:[\\\\/]|/)[^\\\\/\\u0000\\r\\n][^\\u0000\\r\\n]*\\.[sS][rR][tT]$",
+      "not": { "pattern": "(^|[\\\\/])\\.\\.([\\\\/]|$)" }
+    },
+    "SubtitleReflowParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "subtitle"],
+      "properties": {
+        "source": { "$ref": "#/$defs/SubtitlePath" },
+        "subtitle": { "$ref": "#/$defs/SubtitleParameters" }
+      }
+    },
+    "SubtitleReflowResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "$ref": "#/$defs/SubtitlePath" }
+      }
+    },
+    "SubtitleCacheClearResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["removed"],
+      "properties": {
+        "removed": { "type": "integer", "minimum": 0 }
+      }
+    },
     "OutputPolicy": {
       "type": "object",
       "additionalProperties": false,
@@ -494,6 +526,7 @@
                   "system.health",
                   "system.metrics",
                   "model.unload",
+                  "subtitle.cache_clear",
                   "worker.shutdown"
                 ]
               }
@@ -520,6 +553,10 @@
         {
           "if": { "properties": { "method": { "const": "transcription.start" } } },
           "then": { "properties": { "params": { "$ref": "#/$defs/TranscriptionStartParams" } } }
+        },
+        {
+          "if": { "properties": { "method": { "const": "subtitle.reflow" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/SubtitleReflowParams" } } }
         },
         {
           "if": { "properties": { "method": { "const": "transcription.cancel" } } },
@@ -577,6 +614,14 @@
         {
           "if": { "properties": { "method": { "const": "system.environment" } } },
           "then": { "properties": { "result": { "$ref": "#/$defs/EnvironmentResult" } } }
+        },
+        {
+          "if": { "properties": { "method": { "const": "subtitle.reflow" } } },
+          "then": { "properties": { "result": { "$ref": "#/$defs/SubtitleReflowResult" } } }
+        },
+        {
+          "if": { "properties": { "method": { "const": "subtitle.cache_clear" } } },
+          "then": { "properties": { "result": { "$ref": "#/$defs/SubtitleCacheClearResult" } } }
         }
       ]
     },

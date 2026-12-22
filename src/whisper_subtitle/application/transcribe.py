@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import logging
 from math import isfinite
 from pathlib import Path
 import time
@@ -17,18 +18,17 @@ from ..domain.contracts import (
     TranscriptionResult,
 )
 from ..domain.models import DEFAULT_MODEL_ID
-from ..domain.quality import hotword_audit
+from ..domain.quality import audit_and_terms, build_recognition_quality_diagnostics
 from ..domain.postprocess import (
-    apply_strategy,
     merge_chinese_segments_to_sentences,
     merge_english_segments_to_sentences,
 )
 from ..domain.presets import derive_preset, resolve_preset
-from ..domain.quality import build_recognition_quality_diagnostics
 from ..domain.transcription import TranscriptionEngine, CancellableTranscriptionEngine, TranscriptionCancelled
 from ..domain.subtitles import build_srt_document
 from ..domain.transcript_layout import build_transcript_document
 from ..domain.execution import HardwareInfo
+from ..infrastructure.audio_prefetch import current_prefetch, prefetch_audio
 from ..infrastructure.engines import hardware_detector as backend_hardware_detector, load_engine
 from ..infrastructure.media_files import MediaDiscoveryError, discover_media_files
 from ..infrastructure.output_store import (
@@ -70,7 +70,9 @@ class TranscriptionService:
         cancelled: CancellationProbe | None = None,
         timing: Callable[[dict[str, Any]], None] | None = None,
         output_writer: Callable[[Path, str], Path] | None = None,
+        cache_subtitles: bool = False,
     ) -> None:
+        self._cache_subtitles = cache_subtitles
         self._output_writer = output_writer
         self._progress = progress or _ignore_progress
         self._configure_runtime = runtime_configurer or configure_runtime
@@ -246,7 +248,7 @@ class TranscriptionService:
                 segment_list, info
             )
         )
-        term_audit = hotword_audit(
+        term_audit, protected_terms = audit_and_terms(
             params.get("hotwords"),
             " ".join(str(getattr(segment, "text", "")) for segment in segment_list),
         )
@@ -288,10 +290,8 @@ class TranscriptionService:
             markdown_content = transcript.markdown_content
             merge_message = f"📝 智能分句数: {len(lines)}"
         else:
-            lines = apply_strategy(
-                preset.postprocess_strategy,
-                (str(sentence["text"]) for sentence in sentences),
-            )
+            # The SRT formatter owns cue-level cleanup and timestamp evidence.
+            lines = [str(sentence["text"]) for sentence in sentences]
             source_line_count = len(sentences)
             txt_content = ""
             markdown_content = ""
@@ -304,7 +304,7 @@ class TranscriptionService:
             preset_id=preset.id,
             input_path=media_path,
         )
-        show_line_count = preset.postprocess_strategy.endswith("anti_hallucination")
+        show_line_count = has_text_output and preset.postprocess_strategy.endswith("anti_hallucination")
         removed_count = source_line_count - len(lines)
         if show_line_count and removed_count > 0:
             self._emit(
@@ -318,12 +318,16 @@ class TranscriptionService:
 
         self._check_cancelled()
         srt_content = None
+        # Only recognized terms can affect line breaks. Keep unrelated prompts
+        # out of the local cache, including the original context paragraph.
         if output_plan.primary_srt is not None:
             srt_content = build_srt_document(
                 sentences,
                 preset.postprocess_strategy,
                 subtitle_options,
                 word_segments=segment_list,
+                protected_terms=protected_terms,
+                media_duration=media_duration,
             )
         output_started_at = time.monotonic()
         write_primary_outputs(
@@ -334,6 +338,21 @@ class TranscriptionService:
             writer=self._output_writer,
         )
         output_seconds = time.monotonic() - output_started_at
+        cached = False
+        if self._cache_subtitles and output_plan.primary_srt is not None and srt_content:
+            try:
+                from ..infrastructure.transcript_cache import store_transcript
+
+                cached = store_transcript(
+                    output_plan.primary_srt, expected_srt=srt_content, segments=segment_list,
+                    model_id=model_id, preset_id=preset.id, strategy=preset.postprocess_strategy,
+                    format_language=preset.format_language, duration=media_duration,
+                    parameters=params, protected_terms=protected_terms,
+                )
+            except Exception as exc:
+                # Publishing already succeeded. Cache I/O must not turn this
+                # task into a failure or log any user paths or transcript text.
+                logging.getLogger(__name__).warning("Subtitle cache unavailable (%s)", type(exc).__name__)
         suffix = f" ({len(lines)} 句)" if show_line_count else ""
         output_message = "✅ 完成输出: " + " + ".join(
             str(path) for path in output_plan.content_paths
@@ -373,12 +392,15 @@ class TranscriptionService:
             ) else None
             inference_seconds = postprocess_started_at - media_started_at
             inference_timings = getattr(info, "inference_timings", None)
+            prefetch = current_prefetch.get()
             self._timing({
+                **(prefetch.timing if prefetch else {}),
                 "file_index": current,
                 "file_count": total,
                 "model_id": model_id,
                 "media_seconds": duration,
                 "segment_count": len(segment_list),
+                "subtitle_cached": cached,
                 "vad_filter": bool(params.get("vad_filter")),
                 "word_timestamps": bool(params.get("word_timestamps")),
                 "output_prepare_seconds": media_started_at - file_started_at,
@@ -447,38 +469,43 @@ class TranscriptionService:
 
         results = []
         total = len(media_files)
-        for current, media_path in enumerate(media_files, start=1):
-            file_request = TranscriptionRequest(
-                media_path,
-                preset.id,
-                normalized_request.output_dir,
-                normalized_request.desktop,
-                normalized_request.recognition_strategy,
-            )
-            try:
-                result = self.transcribe_file(
-                    file_request,
-                    active_engine,
-                    current=current,
-                    total=total,
-                    preset=preset,
-                    model_id=model_id,
+        with prefetch_audio(
+            media_files,
+            hardware=lambda: getattr(active_engine, "hardware", None),
+            cancelled=self._cancelled,
+        ):
+            for current, media_path in enumerate(media_files, start=1):
+                file_request = TranscriptionRequest(
+                    media_path,
+                    preset.id,
+                    normalized_request.output_dir,
+                    normalized_request.desktop,
+                    normalized_request.recognition_strategy,
                 )
-            except TranscriptionCancelled:
-                raise
-            except Exception as exc:
-                error = str(exc) or type(exc).__name__
-                result = TranscriptionResult(file_request, False, error=error)
-                self._emit(
-                    "file_failed",
-                    f"\n❌ 处理 {media_path.name} 时出错: {error}",
-                    current=current,
-                    total=total,
-                    preset_id=preset.id,
-                    input_path=media_path,
-                    media_status="failed",
-                )
-            results.append(result)
+                try:
+                    result = self.transcribe_file(
+                        file_request,
+                        active_engine,
+                        current=current,
+                        total=total,
+                        preset=preset,
+                        model_id=model_id,
+                    )
+                except TranscriptionCancelled:
+                    raise
+                except Exception as exc:
+                    error = str(exc) or type(exc).__name__
+                    result = TranscriptionResult(file_request, False, error=error)
+                    self._emit(
+                        "file_failed",
+                        f"\n❌ 处理 {media_path.name} 时出错: {error}",
+                        current=current,
+                        total=total,
+                        preset_id=preset.id,
+                        input_path=media_path,
+                        media_status="failed",
+                    )
+                results.append(result)
 
         batch = BatchResult.from_results(results)
         output_message = (

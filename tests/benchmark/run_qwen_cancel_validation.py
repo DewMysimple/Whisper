@@ -21,7 +21,8 @@ from whisper_subtitle.worker.runtime import WorkerRuntime
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def run_model(model, model_dir, output):
+def run_model(model, model_dir, output, *, media=None, require_batch=False):
+    media = media or ROOT / "tests/fixtures/chinese_short.wav"
     events, loads = [], []
     state = {"task": "", "cancel": True, "tokens": 0, "cancel_at": None}
     def emit(message):
@@ -40,6 +41,7 @@ def run_model(model, model_dir, output):
                     runtime.handle_command(CommandMessage("cancel", CommandMethod.TRANSCRIPTION_CANCEL, {"task_id": state["task"]}))
                 return engine._torch.full((input_ids.shape[0],), False, dtype=engine._torch.bool, device=input_ids.device)
         def generate(**kwargs):
+            state["rows"] = max(state["rows"], kwargs["input_ids"].shape[0])
             if state["cancel"]:
                 kwargs["stopping_criteria"].append(TriggerCancel())
             return original(**kwargs)
@@ -53,10 +55,10 @@ def run_model(model, model_dir, output):
         for i in range(4):
             target = output / f"{model}-{i}"
             target.mkdir(parents=True, exist_ok=False)
-            state.update(task=f"{model}-{i}", cancel=i < 3, tokens=0, cancel_at=None)
+            state.update(task=f"{model}-{i}", cancel=i < 3, tokens=0, cancel_at=None, rows=0)
             runtime.handle_command(CommandMessage(f"start-{i}", CommandMethod.TRANSCRIPTION_START, {
                 "model_id": model,
-                "inputs": [{"path": str(ROOT / "tests/fixtures/chinese_short.wav"), "kind": "file", "origin": "manual"}],
+                "inputs": [{"path": str(media.resolve()), "kind": "file", "origin": "manual"}],
                 "profile": {"base_preset_id": "cn", "overrides": {}},
                 "output": {"mode": "custom", "root_directory": str(target), "txt": {"enabled": True},
                     "markdown": {"enabled": True}, "srt": {"enabled": True}, "subtitle": asdict(SubtitleOptions()),
@@ -75,7 +77,9 @@ def run_model(model, model_dir, output):
             else:
                 assert sequence[-1].data["failure_count"] == 0
                 assert {p.suffix for p in paths} == {".txt", ".md", ".srt"}
-            row = {"model": model, "case": i, "terminal": sequence[-1].event.value,
+            if require_batch and state["rows"] < 2:
+                raise RuntimeError("Expected a multi-window generation")
+            row = {"model": model, "max_batch_size": state["rows"], "case": i, "terminal": sequence[-1].event.value,
                    "token_stop_checks": state["tokens"],
                    "cancel_to_idle_seconds": time.monotonic()-state["cancel_at"] if state["cancel_at"] else None,
                    "output_count": len(paths), "model_load_count": len(loads)}
@@ -93,12 +97,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--media", type=Path, help="Local speech file instead of the short fixture")
+    parser.add_argument("--require-batch", action="store_true")
     args = parser.parse_args()
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
     for model in ("qwen3-asr-0.6b", "qwen3-asr-1.7b"):
-        run_model(model, args.model_dir.resolve(), output)
+        run_model(model, args.model_dir.resolve(), output, media=args.media, require_batch=args.require_batch)
 
 
 if __name__ == "__main__":

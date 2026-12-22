@@ -18,6 +18,7 @@ import { TaskRestoreDialog } from './tasks/TaskRestoreDialog';
 import { useDialogFocus } from './useDialogFocus';
 import { Button, IconButton } from './Button';
 import { QualityReviewActions } from './QualityReviewActions';
+import { SubtitleReflow } from './SubtitleReflow';
 import { diagnosticRange } from '../state/diagnosticTime';
 
 export function TaskDetail() {
@@ -38,6 +39,16 @@ function TaskDetailContent({ task }: { task: TaskSnapshot }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   useDialogFocus(true, detailRef, closeRef, () => void selectTask(null));
   const outputs = taskOutputPaths(task);
+  const subtitles = outputs.filter(
+    (path) =>
+      /\.srt$/i.test(path) &&
+      (task.status === 'completed' ||
+        ((task.status === 'failed' || task.status === 'cancelled') &&
+          task.mediaStates?.some(
+            (media) => media.status === 'completed' && media.outputPaths?.includes(path),
+          ))),
+  );
+  const otherOutputs = outputs.filter((path) => !subtitles.includes(path));
   const parameters = task.draft?.effectiveParameters;
   const resumable = canResumeTask(task);
   const qualityMedia = (task.mediaStates ?? []).filter(
@@ -150,10 +161,12 @@ function TaskDetailContent({ task }: { task: TaskSnapshot }) {
           )) ?? <span>旧任务没有保存输入快照。</span>}
         </section>
 
-        {outputs.length > 0 && (
+        {subtitles.length > 0 && <SubtitleReflow task={task} sources={subtitles} />}
+
+        {otherOutputs.length > 0 && (
           <section className="detail-section">
             <h3>输出文件</h3>
-            {outputs.map((output) => (
+            {otherOutputs.map((output) => (
               <code key={output}>{output}</code>
             ))}
           </section>

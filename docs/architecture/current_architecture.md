@@ -121,6 +121,8 @@ CLI 或 Desktop IPC 输入
 
 CLI 和 Worker 共用 `TranscriptionService`。`domain/presets.py` 为四项预设选择排版和后处理。`domain/parameters.py` 提供 13 项公开参数，`tools/codegen/generate_preset_catalog.py` 同步 Web 参数、默认值和 IPC schema。`domain/models.py` 定义两档识别模型与共享 ForcedAligner，`tools/codegen/generate_model_catalog.py` 生成 Web、Rust 目录并校验 IPC 模型枚举。
 
+字幕风格由 `domain/subtitle_styles.py` 定义，`generate_preset_catalog.py` 投影至 TypeScript。提交时冻结六个字幕参数，识别预设不受布局影响。已完成任务可通过 `subtitle.reflow` 从原 SRT 的本机逐词缓存另存新文件，`subtitle.cache_clear` 仅清理经校验的缓存条目。Host 与 Worker 均检查文件路径。Worker 在空闲时响应，期间无需媒体或模型。旧版 v1 启动能力列表保持不变。详情见 [Qwen 字幕缓存](../development/qwen_asr.md)。
+
 模型和预设分别保存覆盖值。Host 用内嵌 schema 校验请求，Worker 与 domain 共用归一化规则。硬件页通过可选 `execution` 设置指定设备、GPU 编号、精度与 CPU 线程。`system.environment` 返回 PyTorch 实测能力，失败时保留环境结果并给出 `hardware_error`。Worker 在提交时冻结参数、模型和 `HardwareInfo`。模型与实际硬件配置一致时可复用缓存。`model.load`、`model.unload` 作为 Desktop IPC v1 兼容命令保留，当前桌面不直接调用。
 
 Worker 流程为：

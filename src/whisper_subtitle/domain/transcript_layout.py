@@ -295,16 +295,15 @@ def _apply_strategy(
     units: tuple[TranscriptUnit, ...], strategy_id: str
 ) -> tuple[TranscriptUnit, ...]:
     strategy = get_strategy(strategy_id)
-    raw_texts = [unit.text for unit in units]
-    cleaned_texts = strategy.process_lines(raw_texts)
     normalized_units = [replace(unit, text=strategy.process_text(unit.text)) for unit in units]
-
+    mask = strategy.keep_lines(
+        [unit.text for unit in normalized_units],
+        [(unit.start, unit.end) for unit in normalized_units],
+    )
     aligned: list[TranscriptUnit] = []
-    cleaned_index = 0
-    for unit in normalized_units:
-        if cleaned_index < len(cleaned_texts) and unit.text == cleaned_texts[cleaned_index]:
+    for unit, keep in zip(normalized_units, mask):
+        if keep:
             aligned.append(unit)
-            cleaned_index += 1
             continue
         if aligned:
             previous = aligned[-1]
@@ -316,8 +315,6 @@ def _apply_strategy(
                 ),
             )
 
-    if cleaned_index != len(cleaned_texts):
-        raise ValueError("post-processing changed transcript order unexpectedly")
     return tuple(aligned)
 
 

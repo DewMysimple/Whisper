@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import PurePosixPath, PureWindowsPath
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -185,14 +186,14 @@ def _validate_output_target(value: Any, field_name: str) -> None:
         _require_nonempty_string(target["directory"], f"{field_name}.directory")
 
 
-def _validate_subtitle_parameters(value: Any) -> None:
+def _validate_subtitle_parameters(value: Any, *, field: str = "params.output.subtitle") -> None:
     parameters = _require_object(
-        value, "params.output.subtitle", code=ErrorCode.REQUEST_INVALID
+        value, field, code=ErrorCode.REQUEST_INVALID
     )
     _require_fields(
         parameters,
         required=set(_SUBTITLE_PARAMETER_RULES),
-        field_name="params.output.subtitle",
+        field_name=field,
         code=ErrorCode.REQUEST_INVALID,
     )
     for name, (expected_type, minimum, maximum) in _SUBTITLE_PARAMETER_RULES.items():
@@ -205,7 +206,7 @@ def _validate_subtitle_parameters(value: Any) -> None:
         if not valid_type or not minimum <= item <= maximum:
             raise ProtocolValidationError(
                 ErrorCode.REQUEST_INVALID,
-                f"params.output.subtitle.{name} is invalid",
+                f"{field}.{name} is invalid",
             )
     if parameters["min_cue_duration_ms"] > parameters["max_cue_duration_ms"]:
         raise ProtocolValidationError(
@@ -349,6 +350,7 @@ def _validate_command_params(method: CommandMethod, value: Any) -> FrozenJson:
         CommandMethod.SYSTEM_HEALTH,
         CommandMethod.SYSTEM_METRICS,
         CommandMethod.MODEL_UNLOAD,
+        CommandMethod.SUBTITLE_CACHE_CLEAR,
         CommandMethod.WORKER_SHUTDOWN,
     }:
         _require_fields(
@@ -408,6 +410,16 @@ def _validate_command_params(method: CommandMethod, value: Any) -> FrozenJson:
             code=ErrorCode.REQUEST_INVALID,
         )
         _require_identifier(params["start_request_id"], "params.start_request_id")
+    elif method is CommandMethod.SUBTITLE_REFLOW:
+        _require_fields(params, required={"source", "subtitle"}, field_name="params",
+                        code=ErrorCode.REQUEST_INVALID)
+        source = _require_nonempty_string(params["source"], "params.source")
+        if (not (PurePosixPath(source).is_absolute() or PureWindowsPath(source).is_absolute())
+                or source.startswith(("//", "\\\\")) or "\x00" in source
+                or ".." in PureWindowsPath(source).parts
+                or PureWindowsPath(source).suffix.casefold() != ".srt"):
+            raise ProtocolValidationError(ErrorCode.REQUEST_INVALID, "Expected an absolute local SRT path")
+        _validate_subtitle_parameters(params["subtitle"], field="params.subtitle")
     elif method is CommandMethod.TRANSCRIPTION_START:
         _validate_transcription_start_params(params)
     return _freeze_json(params, "params")

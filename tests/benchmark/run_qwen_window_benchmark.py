@@ -6,24 +6,20 @@ import argparse
 import hashlib
 import itertools
 import json
-import logging
 import os
 from pathlib import Path
 import platform
 import statistics
 import time
-from typing import Any
 import wave
 
 from whisper_subtitle.application.transcribe import TranscriptionService
 from whisper_subtitle.bootstrap import configure_runtime
-from whisper_subtitle.domain.backend_parameters import QWEN_LANGUAGES
 from whisper_subtitle.domain.contracts import TranscriptionRequest
 from whisper_subtitle.domain.presets import derive_preset
-from whisper_subtitle.domain.transcription import TranscriptionCancelled
 from whisper_subtitle.infrastructure.engines import hardware_detector
 from whisper_subtitle.infrastructure.output_store import OutputPlan
-from whisper_subtitle.infrastructure.qwen_engine import QwenASREngine, QwenTokenLimitError
+from whisper_subtitle.infrastructure.qwen_engine import QwenASREngine
 
 from .quality_metrics import srt_cues, text_metrics, timing_metrics
 
@@ -33,67 +29,6 @@ FIXTURES = (
     ("chinese_short.wav", "今天天气很好，我们一起测试中文语音转录。"),
     ("english_short.wav", "Hello, this is a whisper transcription regression test. The quick brown fox jumps over the lazy dog."),
 )
-LOGGER = logging.getLogger(__name__)
-
-
-class QwenMicrobatchExperiment(QwenASREngine):
-    """Opt-in harness only. The desktop and CLI still load QwenASREngine."""
-
-    batch_size = 1
-    fallback_count = 0
-    batch_calls = 0
-
-    def _recognize_batch(self, chunks, params, prompt, *, cancelled, timings):
-        with self._inference_threads(), timings.measure("prepare_inputs"):
-            # The Qwen processor pads text on the left and emits audio/text masks.
-            inputs = self._processor.apply_transcription_request(
-                audio=chunks,
-                language=QWEN_LANGUAGES.get(params["language"]),
-                prompt=prompt,
-            ).to(self._model.device, self._model.dtype)
-        self._check_cancelled(cancelled)
-        with self._inference_threads():
-            generated = self._generate(inputs, params, cancelled=cancelled, timings=timings)
-        # Read back once for the batch. Later rows can be padded after their EOS.
-        with timings.measure("decode_generated"):
-            generated = generated.cpu()
-            eos = self._model.generation_config.eos_token_id
-            eos_ids = {eos} if isinstance(eos, int) else set(eos or ())
-            results = []
-            for i, tokens in enumerate(generated.tolist()):
-                stop = next((j + 1 for j, token in enumerate(tokens) if token in eos_ids), len(tokens))
-                try:
-                    results.append(self._parse_generation(generated[i:i + 1, :stop], params))
-                except QwenTokenLimitError as exc:
-                    results.append(QwenTokenLimitError(str(exc)))
-        return results
-
-    def _segments(self, audio, params, info, *, cancelled=None):
-        if self.batch_size == 1:
-            yield from super()._segments(audio, params, info, cancelled=cancelled)
-            return
-        self._check_cancelled(cancelled)
-        # Match the production prompt and window ordering exactly.
-        prompt = "\n".join(str(params[key]) for key in ("initial_prompt", "hotwords") if params.get(key)) or None
-        windows = self._speech_windows(audio, params, info)
-        while group := list(itertools.islice(windows, self.batch_size)):
-            self._check_cancelled(cancelled)
-            recognitions: list[Any] = [None] * len(group)
-            if len(group) > 1:
-                self.batch_calls += 1
-                try:
-                    recognitions = self._recognize_batch([audio[start:end] for start, end in group],
-                                                         params, prompt, cancelled=cancelled,
-                                                         timings=info.inference_timings)
-                except TranscriptionCancelled:
-                    raise
-                except (RuntimeError, ValueError) as exc:
-                    self.fallback_count += 1
-                    LOGGER.warning("Qwen batch %d reverted to serial windows (%s)", len(group), type(exc).__name__)
-                # The failed tensors' traceback is gone before serial retry.
-            for (start, end), recognition in zip(group, recognitions, strict=True):
-                yield from self._window_segments(audio, start, end, params, prompt, info,
-                                                 cancelled=cancelled, recognition=recognition)
 
 
 def make_media(path: Path, repeats: int, fixture: str) -> tuple[float, str]:
@@ -121,8 +56,7 @@ def make_media(path: Path, repeats: int, fixture: str) -> tuple[float, str]:
 
 
 def sample(engine, media, reference, preset, directory, size, *, srt):
-    engine.batch_size = size
-    engine.batch_calls = engine.fallback_count = 0
+    engine._batch_size_override = size
     timing = {}
     plan = OutputPlan(directory / "transcript.txt", primary_md=directory / "transcript.md",
                       primary_srt=directory / "transcript.srt" if srt else None)
@@ -149,8 +83,8 @@ def sample(engine, media, reference, preset, directory, size, *, srt):
         }
     return {
         "batch_size": size,
-        "batch_calls": engine.batch_calls,
-        "batch_fallbacks": engine.fallback_count,
+        "batch_calls": timing["engine"]["batch_calls"],
+        "batch_fallbacks": timing["engine"]["batch_fallbacks"],
         "synchronized_file_seconds": elapsed,
         "torch_peak_allocated_mib": torch.cuda.max_memory_allocated(device) / 1024**2,
         "torch_peak_reserved_mib": torch.cuda.max_memory_reserved(device) / 1024**2,
@@ -185,7 +119,7 @@ def main(argv=None) -> int:
     location = configure_runtime(model_dir=args.model_dir)
     hardware = hardware_detector(args.model).resolve({"device": "cuda"})
     hardware_seconds = time.monotonic() - started
-    engine = QwenMicrobatchExperiment.load(hardware, location, model_name=args.model)
+    engine = QwenASREngine.load(hardware, location, model_name=args.model)
     engine._torch.cuda.synchronize(engine._model.device)
     load_seconds = time.monotonic() - started - hardware_seconds
     report = {

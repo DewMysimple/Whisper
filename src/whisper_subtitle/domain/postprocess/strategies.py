@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -12,12 +12,12 @@ from .multilingual import sanitize_and_simplify
 from .repetition import (
     clean_inner_repetition,
     clean_phrase_repetition,
-    clean_repetition,
+    repetition_mask,
 )
 
 
 TextTransform = Callable[[str], str]
-LinesTransform = Callable[[list[str]], list[str]]
+TimeSpans = Sequence[tuple[float, float]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,18 +25,26 @@ class PostprocessStrategy:
     id: str
     label: str
     text_transforms: tuple[TextTransform, ...] = ()
-    lines_transforms: tuple[LinesTransform, ...] = ()
+    suppress_loops: bool = False
 
     def process_text(self, text: str) -> str:
         for transform in self.text_transforms:
             text = transform(text)
         return text
 
-    def process_lines(self, lines: Iterable[str]) -> list[str]:
+    def keep_lines(
+        self, normalized: Sequence[str], spans: TimeSpans | None = None
+    ) -> list[bool]:
+        if self.suppress_loops:
+            return repetition_mask(normalized, spans)
+        return [True] * len(normalized)
+
+    def process_lines(
+        self, lines: Iterable[str], *, spans: TimeSpans | None = None
+    ) -> list[str]:
         processed = [self.process_text(line) for line in lines]
-        for transform in self.lines_transforms:
-            processed = transform(processed)
-        return processed
+        mask = self.keep_lines(processed, spans)
+        return [line for line, keep in zip(processed, mask) if keep]
 
 
 STRATEGIES = MappingProxyType(
@@ -59,7 +67,7 @@ STRATEGIES = MappingProxyType(
                 ensure_proper_case,
                 ensure_punctuation,
             ),
-            lines_transforms=(clean_repetition,),
+            suppress_loops=True,
         ),
         "chinese_standard": PostprocessStrategy(
             id="chinese_standard",
@@ -71,11 +79,11 @@ STRATEGIES = MappingProxyType(
             label="中文标点 + clean_inner_repetition + clean_repetition",
             text_transforms=(
                 sanitize_and_simplify,
-                clean_phrase_repetition,
                 clean_inner_repetition,
+                clean_phrase_repetition,
                 ensure_chinese_punctuation,
             ),
-            lines_transforms=(clean_repetition,),
+            suppress_loops=True,
         ),
     }
 )
@@ -92,5 +100,7 @@ def get_strategy(strategy_id: str) -> PostprocessStrategy:
         raise KeyError(f"未知后处理策略: {strategy_id}") from exc
 
 
-def apply_strategy(strategy_id: str, lines: Iterable[str]) -> list[str]:
-    return get_strategy(strategy_id).process_lines(lines)
+def apply_strategy(
+    strategy_id: str, lines: Iterable[str], *, spans: TimeSpans | None = None
+) -> list[str]:
+    return get_strategy(strategy_id).process_lines(lines, spans=spans)

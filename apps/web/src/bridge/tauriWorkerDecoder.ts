@@ -97,14 +97,18 @@ export function toHostOutput(
           : allowOverwrite
             ? 'overwrite'
             : 'fail',
-    subtitle: {
-      maxCharactersPerLine: subtitle.max_characters_per_line,
-      maxLinesPerCue: subtitle.max_lines_per_cue,
-      minCueDurationMs: subtitle.min_cue_duration_ms,
-      maxCueDurationMs: subtitle.max_cue_duration_ms,
-      maxCharactersPerSecond: subtitle.max_characters_per_second,
-      cueGapMs: subtitle.cue_gap_ms,
-    },
+    subtitle: toHostSubtitle(subtitle),
+  };
+}
+
+export function toHostSubtitle(subtitle: TranscriptionDraft['subtitleParameters']) {
+  return {
+    maxCharactersPerLine: subtitle.max_characters_per_line,
+    maxLinesPerCue: subtitle.max_lines_per_cue,
+    minCueDurationMs: subtitle.min_cue_duration_ms,
+    maxCueDurationMs: subtitle.max_cue_duration_ms,
+    maxCharactersPerSecond: subtitle.max_characters_per_second,
+    cueGapMs: subtitle.cue_gap_ms,
   };
 }
 

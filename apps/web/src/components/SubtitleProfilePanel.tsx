@@ -1,6 +1,6 @@
 import { Captions, Check, Sparkles } from 'lucide-react';
 
-import { SUBTITLE_PRESETS } from '../data/subtitlePresets';
+import { SUBTITLE_PRESETS, subtitleStyleFor } from '../data/subtitlePresets';
 import { useWorkspace } from '../state/workspace';
 import { SubtitleParameterEditor } from './ProfileParameterEditor';
 
@@ -8,12 +8,9 @@ export function SubtitleProfilePanel() {
   const profileMode = useWorkspace((state) => state.profileMode);
   const selectedPresetId = useWorkspace((state) => state.selectedPresetId);
   const selectProfile = useWorkspace((state) => state.selectProfile);
-  const overrides = useWorkspace((state) => state.overrides);
-  const subtitleOverrides = useWorkspace((state) => state.subtitleOverrides);
-  const restorePreset = useWorkspace((state) => state.restorePreset);
+  const parameters = useWorkspace((state) => state.subtitleParameters);
   const active = profileMode === 'subtitle';
-  const isCustom =
-    active && (Object.keys(overrides).length > 0 || Object.keys(subtitleOverrides).length > 0);
+  const isCustom = active && subtitleStyleFor(selectedPresetId, parameters) === 'custom';
 
   return (
     <section
@@ -68,7 +65,7 @@ export function SubtitleProfilePanel() {
         ))}
       </div>
 
-      {active && <SubtitleParameterEditor onRestore={restorePreset} />}
+      {active && <SubtitleParameterEditor key={selectedPresetId} />}
     </section>
   );
 }

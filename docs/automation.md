@@ -30,6 +30,28 @@ CLI、目录监听和 MCP 默认使用 `qwen3-asr-1.7b`。需要小模型时传 
 - `--resume` 查找 CLI 相同配置的最新批次，保留任务 ID。输入列表、模型路径、预设、参数或输出选项不匹配时先重新预演。媒体指纹由大小、纳秒修改时间和文件标识组成。旧结果失效时按冲突策略处理。修改文件时若刻意保留这些属性，或直接替换同路径模型权重，请使用新输出根。不要手改清单。原子发布前记录预期哈希，进程崩溃后只信任与落盘文件相符的记录。缺少一种格式时允许重新推理该文件。
 - `--progress jsonl` 保留逐行 UTF-8 的 `type=progress` 和原字段，日志及最终 v1 清单走 stderr。批处理脚本建议使用 `--report json-v1`，stdout 只含最终一个 JSON 对象，进度改走 stderr。清单含 `task_id`、`counts`、`files`、`elapsed_seconds`、`model_loads` 等。`targets` 是计划，`outputs` 为已确认路径，`reason` 解释失败或跳过，`conflicts` 也列出自动改名前或已跳过的旧目标。计数省略零项。预演成功、正常成功或全跳过返回 0，失败或待确认冲突返回 1，参数错误返回 2，协作中断返回 130。单个失败不抹掉已落盘的其他格式。
 
+## 调整字幕风格
+
+`transcribe` 显式输出 SRT 时可指定 `--subtitle-style`。`reflow` 可对原字幕离线重排，默认使用 `standard`。两项都支持 `custom` 与 `--subtitle-options` JSON 对象。未传风格的旧 `transcribe --format srt` 保留原来 18 字单行默认值。显式选择 `standard` 时，英文预设与桌面一样使用每行 42 字。
+
+| 风格 | 中文／英文每行字数 | 行数 | 时长范围 | 每秒字数 | 间隔 |
+| --- | --- | --- | --- | --- | --- |
+| `standard` 标准 | 18／42 | 1 | 0.8–7 秒 | 20 | 80 ms |
+| `film` 影视 | 20／40 | 2 | 1–6 秒 | 17 | 80 ms |
+| `course` 课程 | 24／48 | 2 | 1.2–8 秒 | 18 | 100 ms |
+| `short` 短视频 | 12／24 | 1 | 0.6–3 秒 | 22 | 50 ms |
+| `custom` 自定义 | 未填字段使用当前排版语言的标准值 | | | | |
+
+```powershell
+& $cli transcribe 'D:\课件\第一课.mp4' --format srt --preset cn2 --subtitle-style course -o 'D:\字幕'
+& $cli reflow 'D:\字幕\第一课.srt' --style film
+& $cli reflow 'D:\字幕\第一课.srt' -o 'D:\字幕\第一课.教学.srt' --style custom --subtitle-options '{"max_characters_per_line":24,"max_lines_per_cue":2}'
+```
+
+新文件默认在原字幕旁，名为 `第一课.reflow.srt`，重名时使用 `第一课.reflow-2.srt` 等。指定 `-o` 时请使用新文件名和已有的本机目录。源字幕必须仍在原位置且未修改。`reflow` 不读取媒体，不启动模型，不替换已有文件，也不改原转录清单。要尝试更多风格，请继续使用原始 SRT。
+
+桌面和 `transcribe` 成功写出非空、完整逐词时间的 SRT 后才会缓存。跳过既有输出、预演、MCP 及 `watch` 不会新增缓存。缓存含转录明文和命中术语，七天后失效。运行 `& $cli clear-subtitle-cache` 可以清除当前用户的重排缓存，保留导出的文件。详细限制与停用方法见[逐词排版与本地缓存](development/qwen_asr.md)。
+
 ## 前台监听
 
 ```powershell

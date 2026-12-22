@@ -1,0 +1,103 @@
+.subtitle-style-picker,
+.subtitle-reflow,
+.subtitle-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.subtitle-style-options {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.subtitle-style-options button {
+  min-height: 36px;
+  padding: 6px 3px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: max(12px, calc(var(--workspace-font-size) - 1px));
+  font-weight: 600;
+}
+
+.subtitle-style-options button[aria-pressed='false']:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.subtitle-style-options button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--surface-raised);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  box-shadow: 0 1px 3px #0001;
+}
+
+.subtitle-layout-hint,
+.subtitle-note,
+.subtitle-error {
+  font-size: max(12px, calc(var(--workspace-font-size) - 2px));
+  color: var(--text-muted);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.subtitle-layout-hint {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.subtitle-style-picker + .subtitle-parameter-grid {
+  margin-top: 16px;
+}
+
+.subtitle-reflow > h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--workspace-font-size);
+}
+
+.subtitle-source {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.subtitle-file-row,
+.subtitle-cache-settings {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.subtitle-file-row > code,
+.subtitle-cache-settings > div {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  user-select: text;
+}
+
+.subtitle-reflow .subtitle-file-row > code {
+  font-size: max(12px, calc(var(--workspace-font-size) - 1px));
+}
+
+.subtitle-file-row[role='status'] code {
+  color: var(--green);
+}
+
+.subtitle-error,
+.subtitle-parameter-field .subtitle-error {
+  color: var(--danger);
+}

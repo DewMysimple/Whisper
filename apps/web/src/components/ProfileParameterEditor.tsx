@@ -1,7 +1,11 @@
 import { RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { useState } from 'react';
 
 import type { SubtitleParameters } from '../contracts/desktop';
+import { subtitleLayout, subtitleStyleFor, type SubtitleStyleId } from '../data/subtitlePresets';
+import { isSubtitleParameters } from '../state/persistence';
 import { useWorkspace } from '../state/workspace';
+import { SubtitleStylePicker } from './SubtitleStylePicker';
 
 const SUBTITLE_FIELDS: Array<{
   key: keyof SubtitleParameters;
@@ -54,7 +58,7 @@ const SUBTITLE_FIELDS: Array<{
     min: 5,
     max: 40,
     step: 1,
-    help: '限制每秒出现的字符数量。',
+    help: '目标阅读速度，密集对白可能超出。',
     unit: '字符/秒',
   },
   {
@@ -63,16 +67,29 @@ const SUBTITLE_FIELDS: Array<{
     min: 0,
     max: 1000,
     step: 10,
-    help: '相邻字幕之间保留的最小空隙。',
+    help: '尽量在相邻字幕之间留出空隙。',
     unit: '毫秒',
   },
 ];
 
-export function SubtitleParameterEditor({ onRestore }: { onRestore: () => void }) {
+export function SubtitleParameterEditor() {
+  const presetId = useWorkspace((state) => state.selectedPresetId);
   const parameters = useWorkspace((state) => state.subtitleParameters);
-  const overrides = useWorkspace((state) => state.subtitleOverrides);
+  const applyLayout = useWorkspace((state) => state.setSubtitleParameters);
   const setParameter = useWorkspace((state) => state.setSubtitleParameter);
-  const isCustom = Object.keys(overrides).length > 0;
+  const [manual, setManual] = useState(false);
+  const [saved, setSaved] = useState<SubtitleParameters>();
+  const [draft, setDraft] = useState<{ key: keyof SubtitleParameters; text: string }>();
+  const style = manual ? 'custom' : subtitleStyleFor(presetId, parameters);
+  const invalid =
+    draft &&
+    (!draft.text || !isSubtitleParameters({ ...parameters, [draft.key]: Number(draft.text) }));
+  function choose(next: SubtitleStyleId) {
+    if (style === next) return;
+    if (style === 'custom') setSaved(parameters);
+    setManual(next === 'custom');
+    applyLayout(subtitleLayout(presetId, next, saved ?? parameters));
+  }
 
   return (
     <>
@@ -81,12 +98,18 @@ export function SubtitleParameterEditor({ onRestore }: { onRestore: () => void }
           <SlidersHorizontal size={17} />
           <strong>SRT 排版参数</strong>
         </div>
-        {isCustom && (
-          <button className="quiet-button" onClick={onRestore} type="button">
-            <RotateCcw size={14} /> 恢复字幕 preset
+        {style !== 'standard' && (
+          <button className="quiet-button" onClick={() => choose('standard')} type="button">
+            <RotateCcw size={14} /> 恢复标准排版
           </button>
         )}
       </div>
+      <SubtitleStylePicker
+        value={style}
+        onChange={choose}
+        label="字幕风格"
+        parameters={parameters}
+      />
       <div className="parameter-grid subtitle-parameter-grid">
         {SUBTITLE_FIELDS.map((field) => (
           <label className="parameter-field subtitle-parameter-field" key={field.key}>
@@ -98,12 +121,23 @@ export function SubtitleParameterEditor({ onRestore }: { onRestore: () => void }
               aria-label={field.label}
               max={field.max}
               min={field.min}
-              onChange={(event) => setParameter(field.key, Number(event.target.value))}
+              aria-invalid={draft?.key === field.key && invalid}
+              onChange={(event) => {
+                setDraft({ key: field.key, text: event.target.value });
+                if (event.target.value !== '') setParameter(field.key, Number(event.target.value));
+              }}
+              onBlur={() => setDraft(undefined)}
               step={field.step}
               type="number"
-              value={parameters[field.key]}
+              value={draft?.key === field.key ? draft.text : parameters[field.key]}
             />
-            <small>{field.help}</small>
+            {draft?.key === field.key && invalid ? (
+              <small role="alert" className="subtitle-error">
+                请输入 {field.min}–{field.max} 范围内的有效值，最短时长不能超过最长时长。
+              </small>
+            ) : (
+              <small>{field.help}</small>
+            )}
           </label>
         ))}
       </div>

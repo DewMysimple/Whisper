@@ -127,6 +127,7 @@ class ModelCache:
         hardware: HardwareInfo | None = None,
         execution: Mapping[str, Any] | None = None,
         request_id: str | None = None,
+        needs_alignment: bool = False,
     ) -> tuple[Any, HardwareInfo, bool]:
         resolution_started = monotonic()
         try:
@@ -153,6 +154,13 @@ class ModelCache:
                 "cannot replace the model while a task is using it",
             )
         self._cancel_timer_locked()
+        # Keep at most one compatible companion during an idle SRT-to-SRT
+        # transition. The previous recognition model is always closed first.
+        shared = None
+        if needs_alignment and self._hardware == resolved_hardware:
+            export = getattr(self._engine, "shared_alignment", None)
+            if export is not None:
+                shared = export(model_id)
         self._release_locked("model replacement")
         self._emit(
             EventMessage(
@@ -166,8 +174,15 @@ class ModelCache:
             config_started = monotonic()
             location = self._configure_runtime()
             hardware = resolved_hardware
+            if shared is not None and shared.location != location:
+                shared = None
             load_started = monotonic()
-            engine = self._load_engine(hardware, location, model_id)
+            try:
+                engine = self._load_engine(hardware, location, model_id)
+                if shared is not None and hasattr(engine, "reuse_alignment"):
+                    engine.reuse_alignment(shared)
+            finally:
+                shared = None
             self._logger.info("[MODEL-TIMING] request_id=%s model=%s runtime_config_ms=%.2f engine_load_ms=%.2f",
                               request_id, model_id, (load_started - config_started) * 1000,
                               (monotonic() - load_started) * 1000)
@@ -209,12 +224,14 @@ class ModelCache:
         *,
         execution: Mapping[str, Any] | None = None,
         request_id: str | None = None,
+        needs_alignment: bool = False,
     ) -> bool:
         with self._lock:
             _engine, _hardware, loaded_new = self._ensure_loaded_locked(
                 model_id,
                 execution=execution,
                 request_id=request_id,
+                needs_alignment=needs_alignment,
             )
             self._schedule_idle_release_locked()
             return loaded_new
@@ -249,12 +266,14 @@ class ModelCache:
         *,
         hardware: HardwareInfo | None = None,
         request_id: str | None = None,
+        needs_alignment: bool = False,
     ):
         with self._lock:
             engine, hardware, _loaded_new = self._ensure_loaded_locked(
                 model_id,
                 hardware=hardware,
                 request_id=request_id,
+                needs_alignment=needs_alignment,
             )
             self._cancel_timer_locked()
             self._active_users += 1

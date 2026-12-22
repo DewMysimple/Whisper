@@ -22,8 +22,8 @@ use tauri::{Emitter, Manager, State};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use worker_host::{
-    EventSink, HostError, HostStatus, InputInspectionProgress, InspectedInput,
-    LocalModelDescriptor, StartDraft, StartResult, WorkerManager,
+    BridgeSubtitleParameters, EventSink, HostError, HostStatus, InputInspectionProgress,
+    InspectedInput, LocalModelDescriptor, StartDraft, StartResult, WorkerManager,
 };
 
 struct HostState(Arc<WorkerManager>);
@@ -351,6 +351,26 @@ fn read_output_preview(path: String) -> Result<OutputPreview, HostError> {
 }
 
 #[tauri::command]
+async fn reflow_subtitle(
+    state: State<'_, HostState>,
+    source: String,
+    subtitle: BridgeSubtitleParameters,
+) -> Result<Value, HostError> {
+    let manager = Arc::clone(&state.0);
+    tauri::async_runtime::spawn_blocking(move || manager.reflow_subtitle(&source, &subtitle))
+        .await
+        .map_err(|error| HostError::new("host.task_failed", error.to_string()))?
+}
+
+#[tauri::command]
+async fn clear_subtitle_cache(state: State<'_, HostState>) -> Result<Value, HostError> {
+    let manager = Arc::clone(&state.0);
+    tauri::async_runtime::spawn_blocking(move || manager.clear_subtitle_cache())
+        .await
+        .map_err(|error| HostError::new("host.task_failed", error.to_string()))?
+}
+
+#[tauri::command]
 async fn restart_worker(state: State<'_, HostState>) -> Result<HostStatus, HostError> {
     let manager = Arc::clone(&state.0);
     tauri::async_runtime::spawn_blocking(move || manager.restart())
@@ -503,6 +523,8 @@ pub fn run() {
             reveal_output,
             open_output_directory,
             read_output_preview,
+            reflow_subtitle,
+            clear_subtitle_cache,
             restart_worker,
             worker_environment,
             worker_health,

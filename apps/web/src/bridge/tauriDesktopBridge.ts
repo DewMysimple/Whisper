@@ -24,6 +24,7 @@ import type {
   PowerActionStatus,
   PowerCapabilities,
   StartTranscriptionOptions,
+  SubtitleParameters,
   TaskFinishedNotice,
   TranscriptionDraft,
   Unlisten,
@@ -63,6 +64,7 @@ import {
   outputConflictDetails,
   readResolvedHardware,
   toHostOutput,
+  toHostSubtitle,
   type PendingTaskMetadata,
 } from './tauriWorkerDecoder';
 import {
@@ -231,6 +233,35 @@ export class TauriDesktopBridge implements DesktopBridge {
 
   async openOutputDirectory(path: string): Promise<void> {
     await invoke('open_output_directory', { path });
+  }
+
+  async reflowSubtitle(source: string, subtitle: SubtitleParameters) {
+    const result = await invoke<unknown>('reflow_subtitle', {
+      source,
+      subtitle: toHostSubtitle(subtitle),
+    });
+    if (
+      !isRecord(result) ||
+      typeof result.path !== 'string' ||
+      !/\.srt$/i.test(result.path) ||
+      result.path.toLowerCase() === source.toLowerCase()
+    ) {
+      throw new Error('未收到有效的新字幕路径，请检查原稿所在文件夹。');
+    }
+    return { path: result.path };
+  }
+
+  async clearSubtitleCache() {
+    const result = await invoke<unknown>('clear_subtitle_cache');
+    if (
+      !isRecord(result) ||
+      typeof result.removed !== 'number' ||
+      !Number.isSafeInteger(result.removed) ||
+      result.removed < 0
+    ) {
+      throw new Error('未收到有效的缓存清理结果。');
+    }
+    return { removed: result.removed };
   }
 
   async readOutputPreview(path: string): Promise<OutputPreview> {

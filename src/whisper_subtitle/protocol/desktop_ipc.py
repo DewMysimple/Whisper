@@ -35,6 +35,8 @@ class CommandMethod(str, Enum):
     TRANSCRIPTION_START = "transcription.start"
     TRANSCRIPTION_CANCEL = "transcription.cancel"
     TRANSCRIPTION_CANCEL_START = "transcription.cancel_start"
+    SUBTITLE_REFLOW = "subtitle.reflow"
+    SUBTITLE_CACHE_CLEAR = "subtitle.cache_clear"
     WORKER_SHUTDOWN = "worker.shutdown"
 
 

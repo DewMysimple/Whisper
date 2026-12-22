@@ -32,13 +32,14 @@ import type {
 } from '../contracts/desktop';
 import { getPreset } from '../data/presets';
 import { isModelId, alignmentProblem, supportsParameter, supportsLanguage } from '../data/models';
-import { getSubtitlePreset } from '../data/subtitlePresets';
+import { getSubtitlePreset, subtitleLayout, subtitleStyleFor } from '../data/subtitlePresets';
 import {
   applyAppearancePreferences,
   DEFAULT_APPEARANCE,
   INTERFACE_SIZE_PRESETS,
   exportPreferences,
   importPreferences,
+  isSubtitleParameters,
   loadWorkspaceState,
   normalizeHexColor,
   SIDEBAR_WIDTH_RANGE,
@@ -359,6 +360,7 @@ export interface WorkspaceState {
     key: K,
     value: SubtitleParameters[K],
   ): void;
+  setSubtitleParameters(parameters: SubtitleParameters): void;
   restorePreset(): void;
   setOutput(patch: Partial<OutputPolicy>): void;
   startTask(): Promise<void>;
@@ -829,7 +831,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     persistLater(get);
   },
   selectProfile: (profileMode, id) => {
-    const subtitleParameters = getSubtitlePreset(id).subtitleParameters;
+    const current = get();
+    const style =
+      current.profileMode === 'subtitle' && profileMode === 'subtitle'
+        ? subtitleStyleFor(current.selectedPresetId, current.subtitleParameters)
+        : 'standard';
+    const subtitleParameters = subtitleLayout(id, style, current.subtitleParameters);
     const parameterProfiles = get().parameterProfiles;
     const modelId = get().selectedModelId;
     set({
@@ -838,8 +845,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       parameters: profileParameters(parameterProfiles, modelId, id),
       overrides: profileOverrides(parameterProfiles, modelId, id),
       recognitionStrategy: DEFAULT_RECOGNITION_STRATEGY,
-      subtitleParameters: { ...subtitleParameters },
-      subtitleOverrides: {},
+      subtitleParameters,
+      subtitleOverrides: subtitleOverridesFor({ basePresetId: id, subtitleParameters }),
       output:
         profileMode === 'subtitle'
           ? {
@@ -864,18 +871,16 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     persistLater(get);
   },
   setSubtitleParameter: (key, value) =>
-    set((state) => {
-      const subtitleParameters = { ...state.subtitleParameters, [key]: value };
-      const base = getSubtitlePreset(state.selectedPresetId).subtitleParameters;
-      const subtitleOverrides = Object.fromEntries(
-        Object.entries(subtitleParameters).filter(([name, current]) => {
-          const parameterName = name as keyof SubtitleParameters;
-          return current !== base[parameterName];
-        }),
-      ) as Partial<SubtitleParameters>;
-      queueMicrotask(() => persistLater(get));
-      return { subtitleParameters, subtitleOverrides };
-    }),
+    get().setSubtitleParameters({ ...get().subtitleParameters, [key]: value }),
+  setSubtitleParameters: (subtitleParameters) => {
+    if (!isSubtitleParameters(subtitleParameters)) return;
+    const basePresetId = get().selectedPresetId;
+    set({
+      subtitleParameters: { ...subtitleParameters },
+      subtitleOverrides: subtitleOverridesFor({ basePresetId, subtitleParameters }),
+    });
+    persistLater(get);
+  },
   restorePreset: () => {
     const preset = getPreset(get().selectedPresetId, get().selectedModelId);
     const subtitle = getSubtitlePreset(get().selectedPresetId);

@@ -163,6 +163,28 @@ class WorkerRuntime:
             )
         )
 
+    def _subtitle_command(self, command: CommandMessage) -> None:
+        # Commands are serialized on the command thread. Do not inspect media,
+        # resolve hardware, acquire a model or expose transcript text over IPC.
+        from ..application.reflow import export_sibling_srt
+        from ..domain.subtitles import SubtitleOptions
+        from ..infrastructure.transcript_cache import clear_transcript_cache
+
+        try:
+            if command.method is CommandMethod.SUBTITLE_CACHE_CLEAR:
+                result = {"removed": clear_transcript_cache()}
+            else:
+                source = Path(command.params["source"])
+                if not source.is_absolute():
+                    raise ValueError("请使用本机 SRT 绝对路径")
+                options = SubtitleOptions.from_mapping(command.params["subtitle"])
+                result = {"path": str(export_sibling_srt(source, options))}
+        except ValueError as exc:
+            raise WorkerCommandError(ErrorCode.REQUEST_INVALID, str(exc)) from exc
+        except OSError as exc:
+            raise WorkerCommandError(ErrorCode.OUTPUT_FAILED, f"字幕文件操作失败：{exc}") from exc
+        self._complete_command(command, result)
+
     def _health_result(self) -> dict[str, Any]:
         with self._condition:
             if self._stopping:
@@ -261,6 +283,12 @@ class WorkerRuntime:
         if command.method is CommandMethod.MODEL_UNLOAD:
             unloaded = self._model_cache.unload()
             self._complete_command(command, {"unloaded": unloaded})
+            return False
+        if command.method in (CommandMethod.SUBTITLE_REFLOW, CommandMethod.SUBTITLE_CACHE_CLEAR):
+            with self._condition:
+                if self._active_task is not None or self._queue or self._preparing:
+                    raise WorkerCommandError(ErrorCode.WORKER_BUSY, "请等当前转录队列完成后再操作字幕缓存")
+            self._subtitle_command(command)
             return False
         if command.method is CommandMethod.TRANSCRIPTION_START:
             cancel, received_at = self.register_start(command.request_id)
@@ -481,6 +509,7 @@ class WorkerRuntime:
         if can_preload:
             self._model_cache.load(
                 model_id,
+                needs_alignment=any(plan.primary_srt is not None for plan in output_plans),
                 execution=command.params.get("execution"),
                 request_id=command.request_id,
             )
@@ -807,10 +836,14 @@ def worker_ready_event() -> EventMessage:
             "pid": os.getpid(),
             "capabilities": {
                 # Older strict v1 readers can still start this Worker. Optional
-                # inspection features are negotiated via system.health.
+                # inspection features are negotiated via system.health. The
+                # bundled Host invokes subtitle operations by name.
                 "methods": [
                     method.value for method in CommandMethod
-                    if method not in {CommandMethod.MEDIA_CANCEL_INSPECTION, CommandMethod.TRANSCRIPTION_CANCEL_START}
+                    if method not in {
+                        CommandMethod.MEDIA_CANCEL_INSPECTION, CommandMethod.TRANSCRIPTION_CANCEL_START,
+                        CommandMethod.SUBTITLE_REFLOW, CommandMethod.SUBTITLE_CACHE_CLEAR,
+                    }
                 ],
                 "events": [
                     event.value for event in EventCode

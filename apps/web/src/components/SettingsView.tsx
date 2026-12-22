@@ -35,6 +35,7 @@ import { useWorkspace } from '../state/workspace';
 import { Button } from './Button';
 import { PreferenceChoiceCard } from './PreferenceChoiceCard';
 import { RoundedSelect } from './RoundedSelect';
+import { SubtitleCacheSettings } from './SubtitleReflow';
 
 const ACCENT_PALETTE: Array<{
   id: string;
@@ -900,6 +901,7 @@ export function SettingsView() {
         </section>
       </div>
 
+      <SubtitleCacheSettings />
       <div className="settings-support-grid">
         <section className="panel settings-card runtime-card">
           <p className="step-label">LOCAL RUNTIME</p>

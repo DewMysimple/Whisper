@@ -1,7 +1,7 @@
 //! Validation for desktop transcription start drafts.
 
 use super::model_catalog::SUPPORTED_MODEL_IDS;
-use super::{HostError, StartDraft};
+use super::{BridgeSubtitleParameters, HostError, StartDraft};
 use crate::protocol::valid_identifier;
 
 pub(super) fn validate_start_draft(draft: &StartDraft) -> Result<(), HostError> {
@@ -82,7 +82,22 @@ pub(super) fn validate_start_draft(draft: &StartDraft) -> Result<(), HostError> 
             "output policy is invalid",
         ));
     }
-    let subtitle = &output.subtitle;
+    validate_subtitle(&output.subtitle)?;
+    if output.mode == "custom"
+        && output
+            .root_directory
+            .as_deref()
+            .is_none_or(|value| value.trim().is_empty())
+    {
+        return Err(HostError::new(
+            "request.invalid",
+            "custom output requires an output root directory",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_subtitle(subtitle: &BridgeSubtitleParameters) -> Result<(), HostError> {
     if !(8..=84).contains(&subtitle.max_characters_per_line)
         || !(1..=3).contains(&subtitle.max_lines_per_cue)
         || !(250..=5000).contains(&subtitle.min_cue_duration_ms)
@@ -95,17 +110,6 @@ pub(super) fn validate_start_draft(draft: &StartDraft) -> Result<(), HostError> 
         return Err(HostError::new(
             "request.invalid",
             "subtitle parameters are invalid",
-        ));
-    }
-    if output.mode == "custom"
-        && output
-            .root_directory
-            .as_deref()
-            .is_none_or(|value| value.trim().is_empty())
-    {
-        return Err(HostError::new(
-            "request.invalid",
-            "custom output requires an output root directory",
         ));
     }
     Ok(())

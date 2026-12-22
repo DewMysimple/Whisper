@@ -57,21 +57,20 @@ def hotword_terms(value: object) -> tuple[str, ...]:
 
 
 def hotword_audit(value: object, final_text: str) -> dict[str, Any] | None:
-    """Count exact normalized term appearances without changing recognition."""
-    terms = list(hotword_terms(value))
+    """Bounded diagnostics for the public progress protocol."""
+    return audit_and_terms(value, final_text)[0]
+
+
+def audit_and_terms(value: object, final_text: str) -> tuple[dict[str, Any] | None, tuple[str, ...]]:
+    """Keep the full recognized terms for layout, separately from the 20-item preview."""
+    terms = hotword_terms(value)
     if not terms:
-        return None
+        return None, ()
     normalized = re.sub(r"\s+", "", final_text.casefold())
-    matched = [
-        term
-        for term in terms
-        if re.sub(r"\s+", "", term.casefold()) in normalized
-    ]
-    missing = [
-        term
-        for term in terms
-        if re.sub(r"\s+", "", term.casefold()) not in normalized
-    ]
+    matched, missing = [], []
+    for term in terms:
+        present = re.sub(r"\s+", "", term.casefold()) in normalized
+        (matched if present else missing).append(term)
     return {
         "term_count": len(terms),
         "matched_count": len(matched),
@@ -79,4 +78,4 @@ def hotword_audit(value: object, final_text: str) -> dict[str, Any] | None:
         "matched_terms": matched[:20],
         "missing_terms": missing[:20],
         "omitted_term_count": max(0, len(terms) - 20),
-    }
+    }, tuple(matched)

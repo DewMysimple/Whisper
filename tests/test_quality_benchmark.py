@@ -77,3 +77,63 @@ def test_corpus_declares_missing_categories_without_inventing_results():
     samples = load_samples(ROOT / "tests/benchmark/quality_corpus.json")
     assert len(samples) == 8
     assert sum(bool(s.get("resolved_path")) for s in samples) == 2
+
+
+def test_quality_gate_rejects_missing_reference_invalid_timing_or_incomplete_pairs():
+    from tests.benchmark.run_quality_benchmark import quality_failures
+
+    metrics = {"unexpected_text_units": 0, "srt_unexpected_text_units": 0, "srt_empty_omission": False,
+               "empty_omission": False, "overlap_count": 0, "invalid_duration_count": 0}
+    record = {"model_id": "model", "sample_id": "sample", "status": "completed", "metrics": metrics}
+    assert quality_failures({"results": []})
+    assert not quality_failures({"results": [record]})
+    assert quality_failures({"results": [record], "comparison": []})
+    assert quality_failures({"results": [record], "comparison": [{"comparable": False}]})
+    for field, value in [("invalid_duration_count", 1), ("empty_omission", True),
+                         ("overlap_count", 1), ("unexpected_text_units", None),
+                         ("srt_unexpected_text_units", 4), ("cer", float("nan"))]:
+        assert quality_failures({"results": [{**record, "metrics": {**metrics, field: value}}]})
+    assert quality_failures({"results": [{**record, "status": "blocked"}]})
+
+
+def test_quality_runner_checks_manifest_and_audio_hash_before_inference(tmp_path):
+    import json
+    import pytest
+    from tests.benchmark.run_quality_benchmark import load_samples, run_sample
+
+    manifest = tmp_path / "manifest.json"
+    sample = {"id": "sample", "preset_id": "cn", "category": "test", "path": "source.wav",
+              "reference_text": "hello"}
+    for invalid in ([], [sample, sample], [dict(sample, reference_terms=[""])],
+                    [dict(sample, reference_spans=[{"text": "x", "start": 1, "end": 1}])]):
+        manifest.write_text(json.dumps({"schema_version": 1, "samples": invalid}))
+        with pytest.raises(ValueError):
+            load_samples(manifest)
+    manifest.write_text(json.dumps({"schema_version": 1, "samples": [dict(sample, sha256="wrong")]}))
+    media = tmp_path / "source.wav"
+    media.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="Media hash"):
+        run_sample(None, load_samples(manifest)[0], "qwen3-asr-1.7b", tmp_path / "target", None)
+
+
+def test_different_repeat_counts_in_txt_and_srt_are_measured_separately():
+    from tests.benchmark.run_quality_benchmark import score_outputs
+
+    row = {"parameters": {"chunk_length": 30}, "subtitle_options": {}}
+    sample = {"reference_text": "保存。保存。保存。",
+              "reference_spans": [{"start": 29, "end": 31, "text": "保存"}]}
+    metrics = score_outputs(sample, row, "保存。", "1\n00:00:29,000 --> 00:00:31,000\n保存。保存。\n")
+    assert metrics["cer"] == 2/3 and metrics["srt_cer"] == 1/3
+    assert metrics["boundary_source"] == "nominal-grid"
+    assert metrics["boundary_reference_count"] == 1
+    assert metrics["boundary_exact_match_count"] == 1
+
+
+def test_strict_report_requires_populated_measurements():
+    from tests.benchmark.run_quality_benchmark import complete_metrics
+
+    counts = dict(cue_count=0, short_cue_count=0, fast_cue_count=0,
+                  term_count=0, mixed_reference_units=0, boundary_reference_count=0)
+    assert complete_metrics(counts)
+    for key in ("term_count", "mixed_reference_units", "boundary_reference_count"):
+        assert not complete_metrics({**counts, key: 1})

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ..domain.models import DEFAULT_MODEL_ID, SUPPORTED_MODEL_IDS
 from ..domain.presets import derive_preset, get_preset_by_cli_alias
+from ..domain.subtitles import SubtitleOptions
 from ..infrastructure.media_files import SUPPORTED_MEDIA_EXTENSIONS, discover_media_files
 from ..infrastructure.output_store import OutputPlan, configured_plan, suffixed_plan
 from ..paths import AppPaths
@@ -88,6 +89,7 @@ class Request:
     policy: str = "fail"
     model: str = DEFAULT_MODEL_ID
     preset: str = "en"
+    subtitle_options: SubtitleOptions | None = None
     directory: bool = field(init=False)
 
     def __post_init__(self):
@@ -96,6 +98,11 @@ class Request:
                 or self.model not in SUPPORTED_MODEL_IDS):
             raise ValueError("输入、格式、冲突策略或模型无效")
         get_preset_by_cli_alias(self.preset)
+        if self.subtitle_options is not None:
+            if "srt" not in self.formats:
+                raise ValueError("--subtitle-style 和 --subtitle-options 需要 --format 包含 srt")
+            if not isinstance(self.subtitle_options, SubtitleOptions):
+                raise ValueError("字幕参数无效")
         object.__setattr__(self, "inputs", tuple(dict.fromkeys(self.inputs)))
         if local(self.output).is_file():
             raise ValueError("输出必须为目录")
@@ -112,8 +119,12 @@ class Request:
 
     def config(self):
         location = AppPaths.discover().model_location
+        state = asdict(self)
+        if self.subtitle_options is None:
+            # Preserve exact journal identities for commands without a style.
+            state.pop("subtitle_options")
         return json.loads(json.dumps({
-            **asdict(self), "parameters": self.profile.transcription_options(),
+            **state, "parameters": self.profile.transcription_options(),
             "model_path": location.find_model(self.model) or location.hf_home,
         }, default=str))
 

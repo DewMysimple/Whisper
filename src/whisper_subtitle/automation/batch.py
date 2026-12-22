@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -13,6 +13,7 @@ from uuid import uuid4
 from ..application.transcribe import TranscriptionService
 from ..domain.contracts import TranscriptionRequest
 from ..domain.transcription import TranscriptionCancelled
+from ..infrastructure.audio_prefetch import prefetch_audio
 from ..infrastructure.output_store import atomic_write_text
 from ..protocol import EventCode
 from ..worker.media_inspector import ProbeProcess
@@ -38,6 +39,7 @@ class Batch:
     load_seconds: float = 0
     loads: int = 0
     hardware: object | None = None
+    cache_subtitles: bool = False
 
     def summary(self):
         counts = Counter(item.status for item in self.items)
@@ -143,26 +145,33 @@ class Session:
                 journal.register(batch.id, config, items, batch.channel, batch.parent)
             registered = True
             batch.status = "running"
-            for index, item in enumerate(items, 1):
-                if item.status != "pending":
-                    continue
-                if batch.stop.is_set():
-                    raise TranscriptionCancelled()
-                batch.current, item.status = item.source, "running"
-                item.attempts += 1
-                journal.save(batch.id, item)
-                try:
-                    self._execute(batch, item, index, journal, config, progress)
-                    item.status = "success"
-                except TranscriptionCancelled:
-                    raise
-                except Exception as exc:
-                    item.status = "failed"
-                    item.reason = (type(exc).__name__ if batch.channel == "mcp" and not isinstance(exc, OSError)
-                                   else (str(exc) or type(exc).__name__)[:500])
-                finally:
-                    batch.percent, batch.current = 0, None
-                journal.save(batch.id, item)
+            pending = {Path(i.source): i.stamp for i in items if i.status == "pending"}
+            with prefetch_audio(
+                pending,
+                hardware=lambda: batch.hardware,
+                cancelled=batch.stop.is_set,
+                allowed=lambda path: fingerprint(local(path, root)) == pending[path],
+            ):
+                for index, item in enumerate(items, 1):
+                    if item.status != "pending":
+                        continue
+                    if batch.stop.is_set():
+                        raise TranscriptionCancelled()
+                    batch.current, item.status = item.source, "running"
+                    item.attempts += 1
+                    journal.save(batch.id, item)
+                    try:
+                        self._execute(batch, item, index, journal, config, progress)
+                        item.status = "success"
+                    except TranscriptionCancelled:
+                        raise
+                    except Exception as exc:
+                        item.status = "failed"
+                        item.reason = (type(exc).__name__ if batch.channel == "mcp" and not isinstance(exc, OSError)
+                                       else (str(exc) or type(exc).__name__)[:500])
+                    finally:
+                        batch.percent, batch.current = 0, None
+                    journal.save(batch.id, item)
             batch.status = ("failed" if any(i.status in ("failed", "conflict") for i in items)
                             else "completed")
         except (TranscriptionCancelled, KeyboardInterrupt):
@@ -241,12 +250,16 @@ class Session:
         with self.cache.acquire(req.model, hardware=batch.hardware, request_id=batch.id) as (engine, _):
             batch.load_seconds += monotonic() - start
             check_source()
-            service = TranscriptionService(progress=emit, cancelled=batch.stop.is_set,
-                                           output_writer=write, timing=timing)
+            service = TranscriptionService(
+                progress=emit, cancelled=batch.stop.is_set, output_writer=write, timing=timing,
+                cache_subtitles=(batch.cache_subtitles and batch.channel == "cli"
+                                 and remaining.primary_srt is not None),
+            )
             preset = req.profile
             service.transcribe_file(
                 TranscriptionRequest(source, preset.id), engine, preset=preset, model_id=req.model,
                 current=index, total=len(batch.items), output_plan=remaining,
+                subtitle_options=asdict(req.subtitle_options) if req.subtitle_options else None,
             )
         for fmt, path in item.outputs.items():
             if digest(Path(path)) != item.hashes[fmt]:

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from ..application.transcribe import TranscriptionCancelled, TranscriptionService
 from ..domain.contracts import TranscriptionRequest
+from ..infrastructure.audio_prefetch import prefetch_audio
 from ..infrastructure.output_store import OutputConflictError, PartialOutputError
 from ..protocol import ErrorCode, EventCode, EventMessage, TaskStage
 from .runtime_types import WorkerCommandError
@@ -63,12 +64,16 @@ def execute_task(runtime: "WorkerRuntime", task: WorkerTask) -> None:
         with runtime._model_cache.acquire(
             task.model_id,
             hardware=task.hardware,
+            needs_alignment=any(plan.primary_srt is not None for plan in plans),
             request_id=task.request_id,
-        ) as (engine, _hardware):
+        ) as (engine, _hardware), prefetch_audio(
+            media_paths, hardware=lambda: task.hardware, cancelled=task.cancel.is_set,
+        ):
             service = TranscriptionService(
                 progress=runtime._progress_adapter(task),
                 cancelled=task.cancel.is_set,
                 timing=report_timing,
+                cache_subtitles=True,
             )
             success_count = 0
             failure_count = 0

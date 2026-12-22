@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from math import ceil, isfinite
 import re
 
+from .postprocess.multilingual import sanitize_and_simplify
 from .postprocess.strategies import get_strategy
+from .subtitle_layout import STRONG_END, TimedUnit as _TimedUnit, join_text, plan_cues, protect_phrases
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,19 +59,9 @@ class SubtitleCue:
     lines: tuple[str, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class _TimedUnit:
-    start: float
-    end: float
-    text: str
-    leading_space: bool = False
-
-
 _BREAK_AFTER = frozenset("。！？!?；;：:,，、")
 _WHITESPACE = re.compile(r"\s+")
 _ASCII_FRAGMENT = re.compile(r"[A-Za-z0-9'\u2019.,!?;:\-]+")
-_SOFT_CUE_END = frozenset(",\uff0c;\uff1b:\uff1a")
-_STRONG_CUE_END = frozenset(".\u3002!\uff01?\uff1f")
 _UNSPACED_BOUNDARY = re.compile(
     r"[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff65\U00020000-\U000323af]"
 )
@@ -100,7 +93,9 @@ def _extract_segment_units(segments: Iterable[object]) -> list[list[_TimedUnit]]
         units: list[_TimedUnit] = []
         for word in words:
             raw = str(_word_value(word, "word", ""))
-            text = _normalize_text(raw)
+            # Normalize once at the measured word, never at a display break.
+            # Case, punctuation and term spelling must survive every reflow.
+            text = _normalize_text(sanitize_and_simplify(raw))
             start_value = _word_value(word, "start")
             end_value = _word_value(word, "end")
             if not text or start_value is None or end_value is None:
@@ -128,176 +123,136 @@ def _extract_segment_units(segments: Iterable[object]) -> list[list[_TimedUnit]]
     return segment_units
 
 
-def _append_unit_text(current: str, unit: _TimedUnit) -> str:
-    if not current:
-        return unit.text
-    separator = " " if unit.leading_space else ""
-    return f"{current}{separator}{unit.text}"
-
-
 def _split_oversized_unit(unit: _TimedUnit, limit: int) -> list[_TimedUnit]:
     if len(unit.text) <= limit:
         return [unit]
-    chunks = [unit.text[index : index + limit] for index in range(0, len(unit.text), limit)]
-    duration = unit.end - unit.start
+    # Only a token that cannot fit one line needs interpolated boundaries.
+    # Prefer whole words and Han characters, then balance unavoidable slices.
+    step = (unit.end - unit.start) / len(unit.text)
     result: list[_TimedUnit] = []
-    consumed = 0
-    for index, chunk in enumerate(chunks):
-        chunk_start = unit.start + duration * consumed / len(unit.text)
-        consumed += len(chunk)
-        chunk_end = unit.end if index == len(chunks) - 1 else unit.start + duration * consumed / len(unit.text)
-        result.append(_TimedUnit(chunk_start, chunk_end, chunk, unit.leading_space and index == 0))
+    for match in re.finditer(r"[\u3400-\u9fff][，。！？、；：]*|[^\s\u3400-\u9fff]+", unit.text):
+        size = len(match[0])
+        chunk = ceil(size / ceil(size / limit))
+        for start in range(match.start(), match.end(), chunk):
+            end = min(start + chunk, match.end())
+            space = unit.leading_space if start == 0 else unit.text[start - 1].isspace()
+            result.append(_TimedUnit(unit.start + step * start, unit.start + step * end,
+                                     unit.text[start:end], space))
     return result
 
 
-def _select_group_end(
-    units: list[_TimedUnit], start_index: int, options: SubtitleOptions, capacity: int
-) -> int:
-    """Choose a spoken phrase boundary without exceeding the configured capacity."""
-    preferred_capacity = max(1, int(capacity * 0.85))
-    minimum_duration = options.min_cue_duration_ms / 1000
-    maximum_duration = options.max_cue_duration_ms / 1000
-    text = ""
-    preferred_end: int | None = None
-    index = start_index
-    while index < len(units):
-        candidate = _append_unit_text(text, units[index])
-        duration = units[index].end - units[start_index].start
-        if text and (len(candidate) > capacity or duration > maximum_duration):
-            return preferred_end or index
-        text = candidate
-        if len(text) <= preferred_capacity:
-            preferred_end = index + 1
-        ending = units[index].text[-1]
-        if ending in _STRONG_CUE_END:
-            return index + 1
-        if (
-            ending in _SOFT_CUE_END
-            and len(text) >= max(6, capacity // 3)
-            and duration >= minimum_duration
-        ):
-            return index + 1
-        index += 1
-    return len(units)
-
-
-def _remove_repeated_word_cues(
-    cues: list[SubtitleCue], strategy_id: str
-) -> list[SubtitleCue]:
-    """Keep anti-hallucination cleanup while retaining the matching word timings."""
-    if not strategy_id.endswith("anti_hallucination"):
-        return cues
+def _filter_word_loops(segments: list[list[_TimedUnit]], strategy_id: str) -> list[list[_TimedUnit]]:
+    """Apply the repetition policy to timed phrases before choosing line breaks."""
     strategy = get_strategy(strategy_id)
-    processed = ["".join(cue.lines) for cue in cues]
-    retained = list(range(len(cues)))
-    for transform in strategy.lines_transforms:
-        transformed = transform(processed)
-        next_retained: list[int] = []
-        cursor = 0
-        for text in transformed:
-            while cursor < len(processed) and processed[cursor] != text:
-                cursor += 1
-            if cursor >= len(processed):
-                return cues
-            next_retained.append(retained[cursor])
-            cursor += 1
-        retained = next_retained
-        processed = transformed
-    return [cues[index] for index in retained]
-
-
-def _process_word_cue_text(text: str, strategy_id: str) -> str:
-    """Apply the preset text cleanup without inventing punctuation mid-sentence."""
-    source_has_terminal = bool(text) and text[-1] in _STRONG_CUE_END
-    processed = _normalize_text(get_strategy(strategy_id).process_text(text))
-    if not source_has_terminal and processed and processed[-1] in _STRONG_CUE_END:
-        processed = processed[:-1].rstrip()
-    return processed
+    if not strategy.suppress_loops:
+        return segments
+    phrases = []
+    for units in segments:
+        first = 0
+        for i, unit in enumerate(units, 1):
+            if unit.text[-1] in STRONG_END or i == len(units):
+                phrases.append(units[first:i])
+                first = i
+    mask = strategy.keep_lines(
+        [join_text(phrase) for phrase in phrases],
+        [(phrase[0].start, phrase[-1].end) for phrase in phrases],
+    )
+    return [phrase for phrase, keep in zip(phrases, mask, strict=True) if keep]
 
 
 def build_word_timed_subtitle_cues(
     segments: Iterable[object],
     strategy_id: str,
     options: SubtitleOptions | Mapping[str, object] | None = None,
+    *,
+    protected_terms: tuple[str, ...] = (),
+    media_duration: float | None = None,
 ) -> list[SubtitleCue]:
     """Build cues from actual word starts/ends instead of proportional sentence timing."""
     resolved = options if isinstance(options, SubtitleOptions) else SubtitleOptions.from_mapping(options)
-    capacity = resolved.max_characters_per_line * resolved.max_lines_per_cue
-    segment_units = _extract_segment_units(segments)
-    if not segment_units:
+    width = resolved.max_characters_per_line
+    units = []
+    for words in _filter_word_loops(_extract_segment_units(segments), strategy_id):
+        # ASR strips whitespace at the start of each new recognition window.
+        if units and not words[0].leading_space:
+            edge = units[-1].text[-1] + words[0].text[0]
+            if not _UNSPACED_BOUNDARY.search(edge) and edge[0] not in "-'’":
+                first = words[0]
+                words[0] = _TimedUnit(first.start, first.end, first.text, True)
+        for unit in words:
+            units.extend(_split_oversized_unit(unit, width))
+    terms = tuple(sanitize_and_simplify(term) for term in protected_terms)
+    units = protect_phrases(units, terms, resolved)
+    cues = [SubtitleCue(*plan) for plan in plan_cues(units, resolved)]
+    return _fit_word_cues(cues, resolved, media_duration)
+
+
+def _fit_word_cues(
+    cues: list[SubtitleCue], options: SubtitleOptions, media_duration: float | None = None,
+) -> list[SubtitleCue]:
+    """Use available silence first, then move a shared display edge at most 200 ms."""
+    if not cues:
         return []
-
-    groups: list[tuple[float, float, str]] = []
-    for raw_units in segment_units:
-        units = [
-            part
-            for unit in raw_units
-            for part in _split_oversized_unit(unit, capacity)
-        ]
-        cursor = 0
-        while cursor < len(units):
-            end_index = _select_group_end(units, cursor, resolved, capacity)
-            group = units[cursor:end_index]
-            text = ""
-            for unit in group:
-                text = _append_unit_text(text, unit)
-            groups.append((group[0].start, group[-1].end, text))
-            cursor = end_index
-
-    cues = [
-        SubtitleCue(
-            start,
-            end,
-            tuple(
-                _split_text(
-                    _process_word_cue_text(text, strategy_id),
-                    resolved.max_characters_per_line,
-                )
-            ),
-        )
-        for start, end, text in groups
-    ]
-    cues = _remove_repeated_word_cues(cues, strategy_id)
-
-    return _fit_word_cues(cues, resolved)
-
-
-def _fit_word_cues(cues: list[SubtitleCue], options: SubtitleOptions) -> list[SubtitleCue]:
-    """Coalesce flashes and resolve collisions at the precision used by SRT."""
-    fitted: list[SubtitleCue] = []
+    if media_duration is not None and (not isfinite(media_duration) or media_duration < 0):
+        raise ValueError("Invalid media duration")
+    bound = int(media_duration * 1000 + 1e-9) if media_duration is not None else None
+    if bound is not None and bound < len(cues):
+        raise ValueError("Media is too short for non-overlapping millisecond subtitles")
+    measured = [round(c.start * 1000) for c in cues]
+    starts, ends, targets = [], [], []
+    maximum = options.max_cue_duration_ms
     gap = options.cue_gap_ms
-    minimum = options.min_cue_duration_ms
-    for cue in cues:
-        if not cue.lines:
-            continue
-        start = round(cue.start * 1000)
+    for i, cue in enumerate(cues):
+        # Every remaining cue needs at least one representable millisecond.
+        start = max(starts[-1] + 1 if starts else 0, measured[i])
+        if bound is not None:
+            start = min(start, bound - (len(cues) - i))
+        starts.append(start)
         end = max(start + 1, round(cue.end * 1000))
-        if fitted:
-            previous = fitted[-1]
-            left = round(previous.start * 1000)
-            right = round(previous.end * 1000)
-            stop = max(end, right)
-            if (start - right <= gap and stop - left <= options.max_cue_duration_ms
-                    and min(right - left, end - start, start - left) < minimum):
-                # Reflow only if the combined phrase fits the original line limits.
-                first, second = previous.lines, cue.lines
-                # Adjacent windows lack explicit whitespace. Keep word boundaries
-                # for accented Latin, Cyrillic and Hangul as well as ASCII words.
-                edge = first[-1][-1] + second[0][0]
-                space = "" if _UNSPACED_BOUNDARY.search(edge) or edge[0] in "-'’" else " "
-                joined = first[-1] + space + second[0]
-                lines = first[:-1] + tuple(_split_text(joined, options.max_characters_per_line)) + second[1:]
-                if len(lines) <= options.max_lines_per_cue:
-                    fitted[-1] = SubtitleCue(previous.start, stop / 1000, lines)
-                    continue
-            if right + gap > start:
-                # Sacrifice optional spacing before cutting a short cue to 1 ms.
-                boundary = max(left + 1, min(right, start, max(left + minimum, start - gap)))
-                fitted[-1] = SubtitleCue(previous.start, boundary / 1000, previous.lines)
-                start = max(start, boundary)
-                end = max(end, start + 1)
-        fitted.append(SubtitleCue(start / 1000, end / 1000, cue.lines))
-    return fitted
+        ends.append(min(start + maximum, end, bound if bound is not None else end))
+        reading = ceil(1000 * sum(map(len, cue.lines)) / options.max_characters_per_second)
+        targets.append(min(maximum, max(options.min_cue_duration_ms, reading)))
+
+    for i in range(len(cues) - 1):
+        ends[i] = min(ends[i], starts[i + 1])
+    if bound is not None:
+        for i in range(len(cues)):
+            after = starts[i + 1] if i + 1 < len(cues) else bound
+            needed = max(0, targets[i] - (ends[i] - starts[i]))
+            ends[i] += min(needed, 600, after - ends[i])
+        for i in range(len(cues) - 1, -1, -1):
+            before = ends[i - 1] if i else 0
+            needed = max(0, targets[i] - (ends[i] - starts[i]))
+            starts[i] -= min(needed, max(0, starts[i] - measured[i] + 200), starts[i] - before)
+        # Dense speech sometimes leaves a short flash beside a long cue. Only
+        # borrow the neighbor's surplus and leave its reading budget untouched.
+        for i in range(len(cues) - 1):
+            j = i + 1
+            left = ends[i] - starts[i] - targets[i]
+            right = ends[j] - starts[j] - targets[j]
+            if left < 0 < right:
+                shift = min(-left, right, max(0, measured[j] + 200 - starts[j]))
+                starts[j] += shift
+                ends[i] += shift
+            elif right < 0 < left:
+                shift = min(-right, left, max(0, starts[j] - measured[j] + 200))
+                starts[j] -= shift
+                ends[i] -= shift
+
+    # Take optional separation from surplus on either side. A moving edge
+    # may never force its own cue below the configured reading budget.
+    for i in range(len(cues) - 1):
+        j = i + 1
+        needed = max(0, gap - (starts[j] - ends[i]))
+        left = min(needed, max(0, ends[i] - starts[i] - targets[i]),
+                   max(0, ends[i] - round(cues[i].end * 1000) + 200))
+        ends[i] -= left
+        if bound is not None and needed > left:
+            right = min(needed - left, max(0, ends[j] - starts[j] - targets[j]),
+                        max(0, measured[j] + 200 - starts[j]))
+            starts[j] += right
+    return [SubtitleCue(start / 1000, end / 1000, cue.lines)
+            for cue, start, end in zip(cues, starts, ends, strict=True)]
 
 
 def _postprocess_timed_sentences(
@@ -313,19 +268,11 @@ def _postprocess_timed_sentences(
         for sentence in sentences
         if _normalize_text(sentence.get("text", ""))
     ]
-    for transform in strategy.lines_transforms:
-        transformed = transform([str(item["text"]) for item in items])
-        retained: list[dict[str, float | str]] = []
-        cursor = 0
-        for text in transformed:
-            while cursor < len(items) and items[cursor]["text"] != text:
-                cursor += 1
-            if cursor >= len(items):
-                raise ValueError("subtitle postprocess changed text identity unexpectedly")
-            retained.append(items[cursor])
-            cursor += 1
-        items = retained
-    return items
+    mask = strategy.keep_lines(
+        [str(item["text"]) for item in items],
+        [(float(item["start"]), float(item["end"])) for item in items],
+    )
+    return [item for item, keep in zip(items, mask) if keep]
 
 
 def _split_text(text: str, limit: int) -> list[str]:
@@ -490,9 +437,18 @@ def build_srt_document(
     options: SubtitleOptions | Mapping[str, object] | None = None,
     *,
     word_segments: Iterable[object] | None = None,
+    protected_terms: tuple[str, ...] = (),
+    media_duration: float | None = None,
 ) -> str:
     if word_segments is not None:
-        word_cues = build_word_timed_subtitle_cues(word_segments, strategy_id, options)
+        word_cues = build_word_timed_subtitle_cues(
+            word_segments, strategy_id, options,
+            protected_terms=protected_terms, media_duration=media_duration,
+        )
         if word_cues:
             return render_srt(word_cues)
-    return render_srt(build_subtitle_cues(sentences, strategy_id, options))
+    cues = build_subtitle_cues(sentences, strategy_id, options)
+    if media_duration is not None and cues and cues[-1].end > media_duration:
+        resolved = options if isinstance(options, SubtitleOptions) else SubtitleOptions.from_mapping(options)
+        cues = _fit_word_cues(cues, resolved, media_duration)
+    return render_srt(cues)

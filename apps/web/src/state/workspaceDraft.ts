@@ -72,7 +72,9 @@ export function isAllOutputsSkipped(error: unknown): boolean {
   );
 }
 
-export function subtitleOverridesFor(draft: TranscriptionDraft): Partial<SubtitleParameters> {
+export function subtitleOverridesFor(
+  draft: Pick<TranscriptionDraft, 'basePresetId' | 'subtitleParameters'>,
+): Partial<SubtitleParameters> {
   const defaults = getSubtitlePreset(draft.basePresetId).subtitleParameters;
   return Object.fromEntries(
     Object.entries(draft.subtitleParameters).filter(

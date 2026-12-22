@@ -77,7 +77,7 @@ def test_word_timed_document_does_not_extend_past_the_last_spoken_word():
     assert "00:00:09,000" not in document
 
 
-def test_short_adjacent_sentences_merge_and_anti_hallucination_removes_duplicates():
+def test_short_adjacent_sentences_merge_and_separate_repetitions_survive():
     sentences = [
         {"start": 0.0, "end": 0.4, "text": "你好"},
         {"start": 0.45, "end": 1.0, "text": "世界"},
@@ -92,8 +92,41 @@ def test_short_adjacent_sentences_merge_and_anti_hallucination_removes_duplicate
     )
 
     assert cues[0].lines == ("你好。 世界。",)
-    assert [cue.lines for cue in cues].count(("重复。",)) == 1
+    assert [cue.lines for cue in cues].count(("重复。",)) == 2
     assert all(current.start >= previous.end for previous, current in zip(cues, cues[1:]))
+
+
+def test_word_timed_repetition_keeps_all_three_spoken_intervals():
+    # Measured repetitions preserve their original punctuation and intervals.
+    spans = [(4.8, 6.48), (6.56, 8.16), (8.32, 9.92)]
+    words = [
+        {"word": "保存好原始文件" + ending, "start": start, "end": end}
+        for (start, end), ending in zip(spans, "，，。")
+    ]
+    cues = build_word_timed_subtitle_cues(
+        [{"words": words}], "chinese_anti_hallucination"
+    )
+    assert [(cue.start, cue.end) for cue in cues] == spans
+    assert [cue.lines for cue in cues] == [
+        ("保存好原始文件，",), ("保存好原始文件，",), ("保存好原始文件。",)
+    ]
+
+
+@pytest.mark.parametrize("aligned", [True, False])
+def test_srt_loop_cleanup_preserves_matching_timestamps_across_same_text(aligned):
+    # Four copies sharing one interval are a loop. The following independent
+    # utterances must keep their own times, even though the text is identical.
+    spans = [(0.0, 1.0)] * 4 + [(n, n + 1) for n in (2, 4, 6, 8)]
+    items = [
+        {"word": "请再说一遍。", "text": "请再说一遍。", "start": start, "end": end}
+        for start, end in spans
+    ]
+    strategy = "chinese_anti_hallucination"
+    if aligned:
+        cues = build_word_timed_subtitle_cues([{"words": items}], strategy)
+    else:
+        cues = build_subtitle_cues(items, strategy)
+    assert [(cue.start, cue.end) for cue in cues] == spans[3:]
 
 
 def test_long_english_sentence_respects_line_capacity_and_keeps_source_time_range():

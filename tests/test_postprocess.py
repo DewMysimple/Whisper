@@ -53,12 +53,14 @@ def test_ensure_chinese_punctuation_common_and_edge_cases(source, expected):
     [
         ([], []),
         (["one"], ["one"]),
-        (["one", "one", "two", "two"], ["one", "two"]),
+        (["one", "one", "two", "two"], ["one", "one", "two", "two"]),
+        (["one"] * 3, ["one"] * 3),
+        (["one"] * 4 + ["end"], ["one", "end"]),
         (["one", "two", "one"], ["one", "two", "one"]),
         (["start", "tail", "tail", "tail", "tail", "tail"], ["start", "tail"]),
     ],
 )
-def test_clean_repetition_only_removes_consecutive_duplicates(source, expected):
+def test_clean_repetition_only_removes_long_consecutive_loops(source, expected):
     assert clean_repetition(source) == expected
 
 
@@ -66,14 +68,17 @@ def test_clean_repetition_only_removes_consecutive_duplicates(source, expected):
     ("source", "expected"),
     [
         ("", ""),
-        ("谢谢观看谢谢观看谢谢观看", "谢谢观看"),
-        ("天气天气天气", "天气"),
+        ("谢谢观看" * 3, "谢谢观看" * 3),
+        ("谢谢观看" * 6, "谢谢观看"),
+        ("天气天气天气", "天气天气天气"),
+        ("哈哈哈哈哈哈哈哈哈哈", "哈哈哈哈哈哈哈哈哈哈"),
+        ("对对对，好的好的好的", "对对对，好的好的好的"),
         ("测试测试测试测试结束", "测试结束"),
         ("好的好的", "好的好的"),
         ("对对", "对对"),
     ],
 )
-def test_clean_inner_repetition_keeps_normal_double_emphasis(source, expected):
+def test_clean_inner_repetition_keeps_short_emphasis_and_laughter(source, expected):
     assert clean_inner_repetition(source) == expected
 
 
@@ -85,9 +90,12 @@ def test_clean_inner_repetition_keeps_normal_double_emphasis(source, expected):
             "所以我们也有很多工作要做，所以我们也有很多工作要做。",
             "所以我们也有很多工作要做。",
         ),
-        ("please check this please check this please check this", "please check this"),
+        ("保存好原始文件，保存好原始文件，保存好原始文件。", "保存好原始文件，保存好原始文件，保存好原始文件。"),
+        ("please check this " * 3, "please check this " * 3),
+        ("please check this " * 4, "please check this "),
+        ("go on " * 3 + "go online", "go on " * 3 + "go online"),
         ("非常非常感谢", "非常非常感谢"),
     ],
 )
-def test_clean_phrase_repetition_collapses_only_three_or_more_exact_loops(source, expected):
+def test_clean_phrase_repetition_collapses_only_four_or_more_exact_loops(source, expected):
     assert clean_phrase_repetition(source) == expected

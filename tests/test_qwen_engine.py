@@ -12,7 +12,6 @@ from whisper_subtitle.domain.transcription import InferenceTimings, Transcriptio
 from whisper_subtitle.infrastructure.qwen_engine import QwenASREngine, QwenTokenLimitError
 from whisper_subtitle.infrastructure import torch_hardware
 from whisper_subtitle.domain.transcription import TranscriptionCancelled
-from tests.benchmark.run_qwen_window_benchmark import QwenMicrobatchExperiment
 
 
 def test_torch_loader_uses_native_runtime(monkeypatch):
@@ -69,7 +68,7 @@ def test_microbatch_keeps_only_valid_rows_when_another_hits_the_budget():
         def cpu(self):
             return self
 
-    engine, _ = make_engine(engine_type=QwenMicrobatchExperiment)
+    engine, _ = make_engine()
     engine._processor.apply_transcription_request = lambda **kwargs: Inputs(input_ids=np.array([[0, 1], [1, 3]]))
     engine._model.generate = lambda **kwargs: np.array([[0, 1, 11, 2, 2], [1, 3, 12, 13, 14]]).view(DeviceTensor)
     engine._processor.decode = lambda generated, **kwargs: [{
@@ -86,8 +85,10 @@ def test_microbatch_keeps_only_valid_rows_when_another_hits_the_budget():
 
 @pytest.mark.parametrize("cancelled", [False, True])
 def test_microbatch_cancellation_or_oom_preserves_serial_fallback_boundary(monkeypatch, cancelled):
-    engine, _ = make_engine(engine_type=QwenMicrobatchExperiment)
-    engine.batch_size = 2
+    engine, _ = make_engine()
+    engine.hardware = HardwareInfo("cuda", "float16", True, "test", "test", 2)
+    engine._torch.cuda = SimpleNamespace(device=lambda _: nullcontext(), empty_cache=lambda: None)
+    engine._batch_size_override = 2
     monkeypatch.setattr(engine, "_speech_windows", lambda *args: iter([(0, 16000), (16000, 48000)]))
 
     def fail_batch(*args, **kwargs):
@@ -104,16 +105,17 @@ def test_microbatch_cancellation_or_oom_preserves_serial_fallback_boundary(monke
         return original(chunk, *args, **kwargs)
 
     monkeypatch.setattr(engine, "_recognize_chunk", observe_serial)
-    segments = engine._segments(np.zeros(48000), qwen_defaults(), TranscriptionInfo(3, inference_timings=InferenceTimings()))
+    timings = InferenceTimings()
+    segments = engine._segments(np.zeros(48000), qwen_defaults(), TranscriptionInfo(3, inference_timings=timings))
     if cancelled:
         with pytest.raises(TranscriptionCancelled):
             next(segments)
         assert serial == []
-        assert engine.fallback_count == 0
+        assert timings.batch_fallbacks == 0
     else:
         assert [(segment.start, segment.end) for segment in segments] == [(0, 1), (1, 3)]
         assert serial == [16000, 32000]
-        assert engine.fallback_count == 1
+        assert timings.batch_fallbacks == 1
 
 
 @pytest.mark.parametrize("failure", [None, "recognition", "alignment"])

@@ -38,6 +38,14 @@ class InferenceTimings:
     selected_window_seconds: float = 0.0
     token_retry_count: int = 0
     alignment_retry_count: int = 0
+    context_windows: int = 0
+    review_count: int = 0
+    accepted_reviews: int = 0
+    overlap_removed_words: int = 0
+    batch_calls: int = 0
+    batch_sizes: dict[str, int] = field(default_factory=dict)
+    batch_fallbacks: int = 0
+    batch_prompt_retries: int = 0
 
     @contextmanager
     def measure(self, stage: str) -> Iterator[None]:
@@ -55,6 +63,14 @@ class InferenceTimings:
             "selected_window_seconds": self.selected_window_seconds,
             "token_retry_count": self.token_retry_count,
             "alignment_retry_count": self.alignment_retry_count,
+            "context_windows": self.context_windows,
+            "review_count": self.review_count,
+            "accepted_reviews": self.accepted_reviews,
+            "overlap_removed_words": self.overlap_removed_words,
+            "batch_calls": self.batch_calls,
+            "batch_sizes": self.batch_sizes,
+            "batch_fallbacks": self.batch_fallbacks,
+            "batch_prompt_retries": self.batch_prompt_retries,
         }
 
 

@@ -15,6 +15,7 @@ import type {
   TaskSnapshot,
   TaskFinishedNotice,
   StartTranscriptionOptions,
+  SubtitleParameters,
   TranscriptionDraft,
   Unlisten,
 } from '../contracts/desktop';
@@ -65,6 +66,9 @@ export class MockDesktopBridge implements DesktopBridge {
   private logsInitialized = false;
   private performanceTimer: ReturnType<typeof setInterval> | undefined;
   private taskSequence = 3;
+  private readonly reflowCounts = new Map<string, number>();
+  private readonly cachedSubtitles = new Set<string>();
+  private cacheCleared = false;
   private powerStatus: PowerActionStatus = {
     state: 'idle',
     action: null,
@@ -137,6 +141,24 @@ export class MockDesktopBridge implements DesktopBridge {
 
   async openOutputDirectory(path: string): Promise<void> {
     void path;
+  }
+
+  async reflowSubtitle(source: string, subtitle: SubtitleParameters) {
+    void subtitle;
+    if (!/\.srt$/i.test(source) || (this.cacheCleared && !this.cachedSubtitles.has(source))) {
+      throw new Error('找不到对应的逐词缓存，请重新转录。');
+    }
+    this.cachedSubtitles.add(source);
+    const count = (this.reflowCounts.get(source) ?? 0) + 1;
+    this.reflowCounts.set(source, count);
+    return { path: source.slice(0, -4) + '.reflow' + (count === 1 ? '' : '-' + count) + '.srt' };
+  }
+
+  async clearSubtitleCache() {
+    const removed = this.cachedSubtitles.size;
+    this.cachedSubtitles.clear();
+    this.cacheCleared = true;
+    return { removed };
   }
 
   async readOutputPreview(path: string): Promise<OutputPreview> {
@@ -361,6 +383,9 @@ export class MockDesktopBridge implements DesktopBridge {
             })
           : [];
       outputs.push(...outputPaths);
+      for (const path of outputPaths) {
+        if (/\.srt$/i.test(path)) this.cachedSubtitles.add(path);
+      }
       this.emit({
         type: 'task.progress',
         taskId,

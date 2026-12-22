@@ -32,6 +32,7 @@ mod model_catalog;
 mod models;
 mod option_validation;
 mod process;
+mod subtitles;
 use self::logs::{worker_log_summary, worker_quality_diagnostic_log_lines};
 pub use self::media::InputInspectionProgress;
 use self::media::InspectionUpdate;
@@ -1131,14 +1132,7 @@ fn draft_to_protocol_params(draft: StartDraft) -> Value {
             "txt": {"enabled": draft.output.txt_enabled, "directory": null},
             "markdown": {"enabled": draft.output.markdown_enabled, "directory": null},
             "srt": {"enabled": draft.output.srt_enabled, "directory": null},
-            "subtitle": {
-                "max_characters_per_line": draft.output.subtitle.max_characters_per_line,
-                "max_lines_per_cue": draft.output.subtitle.max_lines_per_cue,
-                "min_cue_duration_ms": draft.output.subtitle.min_cue_duration_ms,
-                "max_cue_duration_ms": draft.output.subtitle.max_cue_duration_ms,
-                "max_characters_per_second": draft.output.subtitle.max_characters_per_second,
-                "cue_gap_ms": draft.output.subtitle.cue_gap_ms,
-            },
+            "subtitle": subtitles::protocol_parameters(&draft.output.subtitle),
             "preserve_source_txt": draft.output.preserve_source_txt,
             "preserve_source_markdown": draft.output.preserve_source_markdown,
             "conflict_policy": draft.output.conflict_policy,
@@ -1898,6 +1892,32 @@ mod tests {
                 .map(PathBuf::from)
                 .is_some_and(|value| value.is_file())
         }));
+        // A fresh Worker must be able to export from the previous task
+        // without reloading the ASR model or replacing the original SRT.
+        let source = outputs
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|path| path.ends_with(".srt"))
+            .expect("original SRT");
+        let original = std::fs::read(source).expect("original bytes");
+        assert_eq!(
+            manager.restart().expect("restart before reflow").state,
+            "ready"
+        );
+        let mut style = subtitle_parameters();
+        style.max_lines_per_cue = 2;
+        style.max_characters_per_line = 24;
+        let result = manager
+            .reflow_subtitle(source, &style)
+            .expect("reflow without a model");
+        let target = result["path"].as_str().expect("new path");
+        assert_ne!(source, target);
+        assert!(!std::fs::read(target).expect("new SRT").is_empty());
+        assert_eq!(std::fs::read(source).expect("old SRT"), original);
+        assert_eq!(
+            manager.health().expect("health")["data"]["result"]["model_loaded"],
+            false
+        );
         manager.shutdown(Duration::from_secs(15));
     }
 }

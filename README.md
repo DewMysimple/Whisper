@@ -9,8 +9,11 @@ Whisper creates TXT, Markdown and SRT files from local audio or video on Windows
 ## What it does
 
 - Transcribes a single media file or a folder from the command line or the desktop application.
+- Keeps named glossaries locally. Apply selected terms to recognition hints in the model settings.
+- Batches long recordings on CUDA when memory permits and prefetches one audio file at a time.
 - Provides four shared Chinese/English presets, with the Python registry as the single source of truth.
-- Produces TXT, Markdown, and timestamp-based SRT output.
+- Produces TXT, Markdown, and timestamp-based SRT output. Choose standard, film, course, short-video or custom subtitle layouts.
+- Exports a new subtitle file from cached word timings without decoding the media again. The desktop and explicit CLI SRT jobs retain local, unencrypted transcript data for up to seven days of reuse. See [cache limits and cleanup](docs/development/qwen_asr.md).
 - Keeps the inference model warm in a persistent Worker, with task queueing, cancellation, progress events, and idle model release.
 - Supports both an interactive Tauri desktop workflow and a headless JSON-lines Worker for controlled integration.
 - Performs bounded output previews and keeps the production WebView disconnected from arbitrary network endpoints.
@@ -222,6 +225,8 @@ Whisper 面向 Windows 11 x64，在本机将音视频转成 TXT、Markdown 和 S
 四种预设为 `cn` 中文标准、`cn2` 中文防幻觉、`en` 英文标准和 `en2` 英文防幻觉。各预设默认自动识别语言，区别在于后处理和排版。桌面可选“跟随／文件夹／自定义”。覆盖只允许替换磁盘旧文件，不能绕过批内或活跃任务的输出占用。
 
 升级前请阅读[迁移指南](docs/migration/legacy_entrypoints.md)。旧模型已下线，旧任务不会自动切换模型重跑。安装了本机 Codex 插件后，输入 `@Whisper` 并选中带应用图标的候选项，即可要求扫描目录或转录文件。向外部 AI 客户端提供转录正文前，请核对其数据处理方式。
+
+字幕工作台可选标准、影视、课程、短视频和自定义风格。在任务详情中点「字幕重排 → 重排并另存」可复用本机词时间缓存。原稿须保留在原位置且未编辑。缓存为本机明文，七天有效，设置页可清理，也可用 `WHISPER_SUBTITLE_CACHE_DIR=off` 停用。见[中文使用说明](tools/release/user_guide.zh-CN.md)。
 
 开发者可先运行 `python -m whisper_subtitle check` 检查依赖和模型路径，再用 `corepack pnpm desktop:dev` 启动桌面开发环境。普通 CI 与真实 GPU、冻结 Worker、正式 EXE 验收分别执行，见[持续集成说明](docs/development/continuous_integration.md)。
 

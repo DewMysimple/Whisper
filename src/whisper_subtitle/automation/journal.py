@@ -21,8 +21,11 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
-def profile(config):
-    return encode({k: config[k] for k in ("model", "model_path", "preset", "parameters")})
+def profile(config, *, subtitle=False):
+    fields = ("model", "model_path", "preset", "parameters")
+    if subtitle and "subtitle_options" in config:
+        fields += ("subtitle_options",)
+    return encode({k: config[k] for k in fields})
 
 
 def alive(pid, created):
@@ -77,8 +80,10 @@ class Journal:
                 elif not dry:
                     self.db.execute("DELETE FROM claims WHERE pid=? AND created=?", (pid, created))
             current = profile(config)
+            current_srt = profile(config, subtitle=True)
             for path, source, stamp, checksum, saved in self.db.execute("SELECT * FROM artifacts"):
-                known[path] = (source, stamp, checksum if saved == current else None)
+                expected = current_srt if path.endswith(".srt") else current
+                known[path] = (source, stamp, checksum if saved == expected else None)
         return reserved, known
 
     def latest(self, config, channel):
@@ -136,8 +141,9 @@ class Journal:
             if not self.db.execute("SELECT 1 FROM claims WHERE job=? AND target=?",
                                    (job, key(path))).fetchone():
                 raise FileExistsError("预留已失效")
+            saved = profile(config, subtitle=path.suffix.lower() == ".srt")
             self.db.execute("INSERT OR REPLACE INTO artifacts VALUES (?,?,?,?,?)",
-                            (key(path), item.source, item.stamp, checksum, profile(config)))
+                            (key(path), item.source, item.stamp, checksum, saved))
             self._save(job, item)
 
     def finish(self, job, status):
