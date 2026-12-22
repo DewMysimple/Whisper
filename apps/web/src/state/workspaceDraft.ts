@@ -11,11 +11,7 @@ import type {
 import { DEFAULT_MODEL_ID } from '../contracts/desktop';
 import { getPreset } from '../data/presets';
 import { getSubtitlePreset } from '../data/subtitlePresets';
-import {
-  DEFAULT_RECOGNITION_STRATEGY,
-  normalizePromptText,
-  translationTaskSupported,
-} from './parameterProfiles';
+import { DEFAULT_RECOGNITION_STRATEGY, normalizePromptText } from './parameterProfiles';
 
 export function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -124,7 +120,7 @@ export function normalizedTaskOverrides(
   overrides: Partial<EditableParameters>,
 ): Partial<EditableParameters> {
   const normalized = { ...overrides };
-  for (const key of ['initial_prompt', 'hotwords', 'prefix'] as const) {
+  for (const key of ['initial_prompt', 'hotwords'] as const) {
     const value = normalized[key];
     if (typeof value !== 'string') continue;
     const text = normalizePromptText(value).trim();
@@ -132,11 +128,6 @@ export function normalizedTaskOverrides(
     else normalized[key] = text;
   }
   return normalized;
-}
-
-export function draftHasUnsupportedTranslation(draft: TranscriptionDraft): boolean {
-  const task = draft.overrides.task ?? draft.effectiveParameters.task;
-  return task === 'translate' && !translationTaskSupported(draft.modelId, draft.basePresetId);
 }
 
 export function isCustomTaskDraft(draft: TranscriptionDraft): boolean {

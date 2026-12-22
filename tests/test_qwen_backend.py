@@ -22,24 +22,11 @@ from whisper_subtitle.protocol import CommandMessage, CommandMethod, ProtocolVal
 from whisper_subtitle.worker.model_cache import ModelCache
 
 
-QWEN = "qwen3-asr-1.7b"
-ALIGNER = "qwen3-forced-aligner-0.6b"
-
-
-def write_model(path, model_id, *, sharded=False):
-    path.mkdir(parents=True)
-    for name in ASSETS_BY_ID[model_id].required_files:
-        (path / name).write_text("{}", encoding="utf-8")
-    (path / "config.json").write_text(json.dumps({"model_type": "qwen3_asr", "architectures": [ASSETS_BY_ID[model_id].config_architecture]}), encoding="utf-8")
-    if sharded:
-        (path / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"a": "part1.safetensors", "b": "part2.safetensors"}}))
-        (path / "part1.safetensors").write_bytes(b"weights")
-    else:
-        (path / "model.safetensors").write_bytes(b"weights")
+from tests.model_fixtures import ALIGNER, QWEN, write_model
 
 
 def test_companions_are_shared_and_never_selectable():
-    assert DEFAULT_MODEL_ID == "large-v3-turbo"
+    assert DEFAULT_MODEL_ID == QWEN
     assert ALIGNER not in SUPPORTED_MODEL_IDS
     assert ASSETS_BY_ID[QWEN].companion_id == ASSETS_BY_ID["qwen3-asr-0.6b"].companion_id
 
@@ -136,15 +123,33 @@ def test_malformed_alignment_structure_is_not_classified_as_retryable():
 
 def test_chunk_windows_are_bounded_and_preserve_silence_offsets(monkeypatch):
     vad = SimpleNamespace(
-        VadOptions=lambda **options: options,
         get_speech_timestamps=lambda *a, **kw: [
             {"start": 32000, "end": 600000}, {"start": 640000, "end": 660000}],
     )
-    monkeypatch.setitem(sys.modules, "faster_whisper.vad", vad)
+    monkeypatch.setattr("whisper_subtitle.infrastructure.audio_chunks._vad_runtime",
+                        lambda: (object(), vad.get_speech_timestamps))
     audio = [0] * 700000
     assert list(speech_windows(audio, chunk_length=30, vad_filter=True, vad_parameters={})) == [
         (32000, 512000), (512000, 600000), (640000, 660000)]
     assert list(speech_windows(audio, chunk_length=30, vad_filter=False, vad_parameters={})) == [(0,480000),(480000,700000)]
+
+
+@pytest.mark.parametrize(("length", "maximum", "padding", "expected"), [
+    (1, 999999, 600, 250), (30, 1, 5000, 250), (30, 999999, 600, 600), (1, 1, 0, 0),
+])
+def test_silero_keeps_room_for_speech_in_short_windows(monkeypatch, length, maximum, padding, expected):
+    def timestamps(audio, model, *, speech_pad_ms, max_speech_duration_s, **kwargs):
+        assert max_speech_duration_s == min(length, maximum)
+        assert speech_pad_ms == expected
+        assert max_speech_duration_s * 1000 - 32 - 2 * speech_pad_ms > 0
+        return [{"start": 0, "end": len(audio)}]
+
+    monkeypatch.setattr("whisper_subtitle.infrastructure.audio_chunks._vad_runtime",
+                        lambda: (object(), timestamps))
+    params = {"max_speech_duration_s": maximum, "speech_pad_ms": padding}
+    windows = list(speech_windows(range(320000), chunk_length=length, vad_filter=True, vad_parameters=params))
+    assert sum(end - start for start, end in windows) == 320000
+    assert params["speech_pad_ms"] == padding
 
 
 def torch_stub():
@@ -177,16 +182,16 @@ def test_cache_switch_releases_backend_and_freezes_hardware():
             pass
         with cache.acquire(QWEN, hardware=hardware):
             pass
-        with cache.acquire(DEFAULT_MODEL_ID, hardware=hardware):
+        with cache.acquire("qwen3-asr-0.6b", hardware=hardware):
             pass
-        assert [m for m,h in loads] == [QWEN, DEFAULT_MODEL_ID]
+        assert [m for m,h in loads] == [QWEN, "qwen3-asr-0.6b"]
         assert all(h is hardware for m,h in loads)
         assert closed == [QWEN]
     finally:
         cache.close()
 
 
-def test_whisper_startup_does_not_import_optional_torch_or_transformers():
+def test_worker_startup_does_not_eagerly_import_torch_or_transformers():
     code = "import sys; from whisper_subtitle.worker.runtime import WorkerRuntime; assert 'torch' not in sys.modules; assert 'transformers' not in sys.modules"
     subprocess.run([sys.executable, "-c", code], check=True)
 

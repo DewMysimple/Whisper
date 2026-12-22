@@ -11,7 +11,7 @@ const FINISHED_TASK: TaskSnapshot = {
   title: '已完成访谈.wav',
   sourceCount: 1,
   presetId: 'cn2',
-  modelId: 'large-v3-turbo',
+  modelId: 'qwen3-asr-1.7b',
   isCustom: false,
   status: 'completed',
   progress: 100,

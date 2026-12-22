@@ -42,7 +42,7 @@ class ModelLocation:
         normalized = model_name.lower().replace("_", "-")
         if self.direct_model is not None and complete_model_directory(self.direct_model, normalized):
             direct_name = self.direct_model.name.lower().replace("_", "-")
-            if direct_name == normalized or normalized == "large-v3-turbo":
+            if direct_name == normalized:
                 return self.direct_model
         managed = self.hf_home / normalized
         if complete_model_directory(managed, normalized):
@@ -123,11 +123,7 @@ def _model_location(model_home: Path, source: str) -> ModelLocation:
     model_home = Path(model_home).expanduser()
     direct = model_home if any(complete_model_directory(model_home, model_id) for model_id in ASSETS_BY_ID) else None
     # Native bundles use sibling directories for the shared alignment model.
-    # Preserve the legacy arbitrary-name direct Whisper directory convention.
-    if direct is not None and any(
-        definition.config_model_type and complete_model_directory(direct, model_id)
-        for model_id, definition in ASSETS_BY_ID.items()
-    ):
+    if direct is not None:
         model_home = model_home.parent
     return ModelLocation(
         hf_home=model_home,

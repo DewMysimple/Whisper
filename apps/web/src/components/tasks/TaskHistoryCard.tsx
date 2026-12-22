@@ -24,7 +24,7 @@ import {
   taskTitleParts,
 } from '../../state/taskHistory';
 import { isCustomTaskDraft } from '../../state/workspaceDraft';
-import { canResumeTask, taskOutputPaths } from '../../state/workspaceTaskState';
+import { hasReusableDraft, canResumeTask, taskOutputPaths } from '../../state/workspaceTaskState';
 function StatusIcon({ task }: { task: TaskSnapshot }) {
   if (task.outputAvailability === 'missing') return <AlertCircle size={17} />;
   if (task.status === 'running') return <LoaderCircle className="spin" size={17} />;
@@ -51,7 +51,7 @@ export const TaskHistoryCard = memo(function TaskHistoryCard({
   onDelete,
   onRestore,
 }: TaskHistoryCardProps) {
-  const isCustom = task.draft ? isCustomTaskDraft(task.draft) : task.isCustom;
+  const isCustom = hasReusableDraft(task) ? isCustomTaskDraft(task.draft) : task.isCustom;
   const resumable = canResumeTask(task);
   const outputFormats = taskOutputFormats(task);
   const titleParts = taskTitleParts(task.title);
@@ -160,7 +160,7 @@ export const TaskHistoryCard = memo(function TaskHistoryCard({
               >
                 <Trash2 size={16} />
               </IconButton>
-              {task.draft && (
+              {hasReusableDraft(task) && (
                 <IconButton
                   label={`${resumable ? '继续转录' : '重新转录'} ${task.title}`}
                   onClick={() => onRestore(task)}

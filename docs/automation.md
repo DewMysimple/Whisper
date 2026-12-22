@@ -1,14 +1,14 @@
 # 本机批量转录与 Codex
 
-完整便携目录里的 `WhisperSubtitle-CLI.exe` 可直接从 PowerShell 或 CMD 启动，无需安装 Python 或打开桌面窗口。保留同级 `_internal` 整体，两个入口使用同一份模型和运行库。下文是示例路径，请只选择已授权的本机目录。先在隔离目录预演。
+完整便携目录里的 `Whisper-CLI.exe` 可直接从 PowerShell 或 CMD 启动，无需安装 Python 或打开桌面窗口。保留同级 `_internal` 整体，两个入口使用同一份模型和运行库。下文是示例路径，请只选择已授权的本机目录。先在隔离目录预演。
 
 ## 预演、运行与恢复
 
 ```powershell
-$cli = 'D:\Apps\WhisperSubtitle\WhisperSubtitle-CLI.exe'
+$cli = 'D:\Apps\Whisper\Whisper-CLI.exe'
 & $cli check
 $batch = @('transcribe','D:\待转录','--output','D:\转录结果','--preserve-tree',
-           '--model','large-v3-turbo','--preset','cn2','--format','md,srt',
+           '--model','qwen3-asr-1.7b','--preset','cn2','--format','md,srt',
            '--skip-existing','--progress','jsonl')
 & $cli @batch --dry-run
 & $cli @batch
@@ -16,12 +16,14 @@ $batch = @('transcribe','D:\待转录','--output','D:\转录结果','--preserve-
 & $cli @batch --resume
 ```
 
-从源码运行时请使用安装了本工程的 Python，按需设置 `$env:WHISPER_SUBTITLE_MODEL_DIR = "$PWD\models\huggingface"`。`python -m whisper_subtitle` 与 `whisper-subtitle` 可替换上述 EXE。旧调用如 `transcribe input.wav -o out` 保留英文 `en`、TXT 及源旁 Text 副本规则，可能覆盖同名文件。旧 `--desktop` 与新选项互斥。中文防幻觉请显式用 `cn2`，其他预设为 `cn`、`en2`。`worker` 仅用于原有 Desktop IPC v1。
+从源码运行时请使用安装了本工程的 Python，按需设置 `$env:WHISPER_SUBTITLE_MODEL_DIR = "$PWD\models\huggingface"`。`python -m whisper_subtitle` 与 `whisper` 可替换上述 EXE。旧调用如 `transcribe input.wav -o out` 保留英文 `en`、TXT 及源旁 Text 副本规则，可能覆盖同名文件。旧 `--desktop` 与新选项互斥。中文防幻觉请显式用 `cn2`，其他预设为 `cn`、`en2`。`worker` 仅用于原有 Desktop IPC v1。
+
+CLI、目录监听和 MCP 默认使用 `qwen3-asr-1.7b`。需要小模型时传 `--model qwen3-asr-0.6b`。两档均需本地 ForcedAligner。自动识别语言超出逐词对齐支持范围时，改用 `--format md,txt`。详见[模型能力](development/qwen_asr.md)和[升级指南](migration/legacy_entrypoints.md)。
 
 指定 `--format`、`--preserve-tree`、`--skip-existing`、`--on-conflict`、`--dry-run`、`--resume` 或 `--report json-v1` 即进入自动化模式。
 
 - `--dry-run` 递归扫描，使用有超时的容器探测器，不建输出、数据库或持久任务，不加载权重。返回的预演 ID 仅用于本次报告。`duration_seconds` 为可探测时长之和，`unknown_duration` 单列。预演不锁定未来目标。
-- `--format` 支持 txt、md、srt 的非重复逗号组合，默认 txt。SRT 按原有识别链取得真实时间戳。只生成选中格式。默认写当前目录。`--preserve-tree` 要求指定 `--output`，单文件直接写根目录，目录按相对路径展开。避免把输入根设成输出根。跳过嵌套输出目录、隐藏前缀和临时下载文件。
+- `--format` 支持 txt、md、srt 的非重复逗号组合，默认 txt。SRT 使用 ForcedAligner 对齐的逐词时间戳。只生成选中格式。默认写当前目录。`--preserve-tree` 要求指定 `--output`，单文件直接写根目录，目录按相对路径展开。避免把输入根设成输出根。跳过嵌套输出目录、隐藏前缀和临时下载文件。
 - 新模式默认 `fail`。冲突项不推理，其他独立项继续。`--skip-existing` 等同 `--on-conflict skip`，有效文件保留，仅生成缺失格式。已记录的结果按来源、文件指纹、配置和 SHA-256 复核。无清单的旧 TXT/MD 要求非空 UTF-8 且无 NUL，SRT 另查序号、时间和正文。仅能确认这类旧文件的结构，无法证明内容或原模型。已记录且哈希一致的静音空结果可以复用。
 - `auto_rename` 为所有格式统一追加 ` (2)` 等后缀。即使保留目录，同一级的 `01.mp3` 与 `01.mp4` 也会撞名。选自动改名或拆分目录。`overwrite` 仅限 CLI 显式指定的磁盘旧目标，发布前重验原哈希。批内冲突、其他来源已有归属和其他自动化任务的预留不允许覆盖。MCP 禁用覆盖。
 - `%LOCALAPPDATA%\WhisperSubtitle\automation.sqlite3` 存储路径、模型位置、预设参数、逐文件尝试和逐格式摘要，不存转录正文。每个用户的自动化进程共享预留。每个进程单路推理，MCP 会话和监听进程各维护独立的 Worker 模型缓存，空闲约 900 秒释放。桌面、旧 CLI 与新自动化不共享内存、队列和锁。避免多个进程同时占用 GPU 或写同一目录。
@@ -40,7 +42,7 @@ $batch = @('transcribe','D:\待转录','--output','D:\转录结果','--preserve-
 
 ### 已安装本地插件时
 
-在桌面输入框键入 `@Whisper`，从候选中选择带应用图标的 **WhisperSubtitle**。出现蓝色插件标签后，接着输入「扫描待转录目录，先告诉我文件数和总时长」或「将待转录目录批量转录为 Markdown 和 SRT，跳过已有结果」。只输入名称不会提交任务。
+在桌面输入框键入 `@Whisper`，从候选中选择带应用图标的 **Whisper**。出现蓝色插件标签后，接着输入「扫描待转录目录，先告诉我文件数和总时长」或「将待转录目录批量转录为 Markdown 和 SRT，跳过已有结果」。只输入名称不会提交任务。
 
 个人插件 `whisper-subtitle@local` 由本机插件市场管理。用 `codex plugin list --marketplace local --json` 查看安装和启用状态。插件通过 Node.js 启动固定的便携 CLI，使用 `whisper_local` 提供八个工具。个人插件的配置和路径留在本机，其他机器仅下载便携版时可使用下方直连方式。避免同时启用两种连接。
 
@@ -50,7 +52,7 @@ $batch = @('transcribe','D:\待转录','--output','D:\转录结果','--preserve-
 
 ```toml
 [mcp_servers.whisper_subtitle]
-command = 'D:\Apps\WhisperSubtitle\WhisperSubtitle-CLI.exe'
+command = 'D:\Apps\Whisper\Whisper-CLI.exe'
 args = ['mcp', '--input-root', 'D:\待转录', '--output-root', 'D:\转录结果']
 startup_timeout_sec = 90
 tool_timeout_sec = 300
@@ -62,11 +64,11 @@ tool_timeout_sec = 300
 
 ### 工具输入与返回示例
 
-`tools/list` 给出实时 JSON Schema。下表为节选，ID 和目录仅作示例。`scan_media`、`transcribe`、`batch_transcribe` 共用可选参数 `output:string`（默认授权根）、`formats:string="md,srt"`、`preserve_tree:boolean=true`、`policy:fail|skip|auto_rename`、`model:string="large-v3-turbo"`、`preset:string="en"`。扫描和结果支持 `offset:int=0`、`limit:int=50`（1–100）。文件序号、分页和字符偏移均从 0 开始。路径用本地绝对路径。
+`tools/list` 给出实时 JSON Schema。下表为节选，ID 和目录仅作示例。`scan_media`、`transcribe`、`batch_transcribe` 共用可选参数 `output:string`（默认授权根）、`formats:string="md,srt"`、`preserve_tree:boolean=true`、`policy:fail|skip|auto_rename`、`model:string="qwen3-asr-1.7b"`、`preset:string="en"`。扫描和结果支持 `offset:int=0`、`limit:int=50`（1–100）。文件序号、分页和字符偏移均从 0 开始。路径用本地绝对路径。
 
 | 工具 | 输入示例 | 返回节选 | 失败时 |
 | --- | --- | --- | --- |
-| list_models | `{}` | `{"models":[{"model":"large-v3-turbo","registered":true,"installed":true,"available":true,"reason":null}]}` | 依据 reason 检查模型、对齐目录和运行库。可用性是预检，显存不足仍会导致加载失败。 |
+| list_models | `{}` | `{"models":[{"model":"qwen3-asr-1.7b","registered":true,"installed":true,"available":true,"reason":null}]}` | 依据 reason 检查模型、对齐目录和运行库。可用性是预检，显存不足仍会导致加载失败。 |
 | scan_media | `{"path":"D:\\待转录","policy":"skip","preset":"cn2","limit":10}` | `{"total":3,"duration_seconds":19.34,"unknown_duration":0,"files":[{"status":"pending"}]}` | 检查路径和逐项 reason，未知时长不推算。 |
 | transcribe | `{"path":"D:\\待转录","preset":"cn2","policy":"skip","idempotency_key":"course1"}` | `{"task_id":"a","reused":false}` | 队满后使用同一键重试。 |
 | batch_transcribe | `{"paths":["D:\\待转录\\一.wav"],"idempotency_key":"one"}` | `{"task_id":"b","reused":false}` | 传一个目录或 1–1000 个文件，共同父目录为相对根。换请求须换键。 |
@@ -83,5 +85,5 @@ tool_timeout_sec = 300
 
 - `check` 失败时检查完整便携目录及模型。源码运行可设置 `WHISPER_SUBTITLE_MODEL_DIR`。专用分发包请指定实际安装的模型。
 - 输入被占用或输出损坏时保留原件，关闭占用程序，重新预演，选择新目录或自动改名。未经确认不要覆盖。清单写入失败时先检查本地应用数据目录和输出盘空间。任务中断后保留数据库，避免无依据认定成功。
-- `python -m pytest -q` 运行无 GPU 契约测试。安装 FFmpeg、开发依赖和真实模型后，在仓库根目录执行 `python tests/benchmark/run_automation_validation.py --exe dist/WhisperSubtitle/WhisperSubtitle-CLI.exe`。使用临时夹具、真实客户端与模拟笔记，不会修改 Codex 全局配置。省略 `--exe` 验证源码。
+- `python -m pytest -q` 运行无 GPU 契约测试。安装 FFmpeg、开发依赖和真实模型后，在仓库根目录执行 `python tests/benchmark/run_automation_validation.py --exe dist/Whisper/Whisper-CLI.exe`。使用临时夹具、真实客户端与模拟笔记，不会修改 Codex 全局配置。省略 `--exe` 验证源码。
 - 回滚时先退出监听、客户端与桌面，移除 MCP 配置。使用先前版本的完整目录，或回退本次提交后按[发布流程](../tools/release/README.md)重新构建。单独保留媒体、结果、笔记和自动化数据库，旧版本不会消费新清单。

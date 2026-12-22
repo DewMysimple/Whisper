@@ -13,12 +13,12 @@ VSVersionInfo(
     StringFileInfo([
       StringTable(
         u'040904B0',
-        [StringStruct(u'CompanyName', u'WhisperSubtitle'),
-         StringStruct(u'FileDescription', u'WhisperSubtitle Python inference Worker'),
+        [StringStruct(u'CompanyName', u'Whisper'),
+         StringStruct(u'FileDescription', u'Whisper Python inference Worker'),
          StringStruct(u'FileVersion', u'0.1.0'),
-         StringStruct(u'InternalName', u'whisper-subtitle-worker'),
-         StringStruct(u'OriginalFilename', u'whisper-subtitle-worker.exe'),
-         StringStruct(u'ProductName', u'WhisperSubtitle'),
+         StringStruct(u'InternalName', u'whisper-worker'),
+         StringStruct(u'OriginalFilename', u'whisper-worker.exe'),
+         StringStruct(u'ProductName', u'Whisper'),
          StringStruct(u'ProductVersion', u'0.1.0')])
     ]),
     VarFileInfo([VarStruct(u'Translation', [1033, 1200])])

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from whisper_subtitle.infrastructure.hardware import HardwareInfo
+from whisper_subtitle.domain.execution import HardwareInfo
 from whisper_subtitle.protocol import (
     CommandMessage,
     CommandMethod,
@@ -207,16 +207,16 @@ def test_consecutive_tasks_reuse_one_model_and_keep_valid_lifecycles(tmp_path):
     load_calls = []
     runtime = make_runtime(events, engine, load_calls, ["task-1", "task-2"])
     try:
-        runtime.handle_command(start_command("req-1", first, overrides={"beam_size": 7}))
+        runtime.handle_command(start_command("req-1", first, overrides={"chunk_length": 7}))
         runtime.handle_command(start_command("req-2", second))
 
         assert runtime.wait_until_idle()
     finally:
         assert runtime.close(timeout=3)
 
-    assert load_calls == ["large-v3-turbo"]
+    assert load_calls == ["qwen3-asr-1.7b"]
     assert len(engine.calls) == 2
-    assert engine.calls[0][1]["beam_size"] == 7
+    assert engine.calls[0][1]["chunk_length"] == 7
     assert (tmp_path / "Text" / "first.txt").read_text(encoding="utf-8") == (
         "Worker transcript.\n"
     )
@@ -254,9 +254,8 @@ def test_anti_hallucination_preset_identity_survives_queue_and_output(
         assert runtime.close(timeout=3)
 
     assert engine.calls[0][1]["language"] is None
-    assert engine.calls[0][1]["multilingual"] is False
-    assert engine.calls[0][1]["language_detection_segments"] == 5
-    assert len(engine.calls[0][1]["temperature"]) > 1
+    assert engine.calls[0][1]["max_new_tokens"] == 440
+    assert "temperature" not in engine.calls[0][1]
     output = (tmp_path / "Text" / f"{preset_id}.txt").read_text(encoding="utf-8")
     assert ",\n        \"'\": " not in output
     folded = output.casefold()
@@ -288,29 +287,29 @@ def test_mixed_model_queue_freezes_each_task_without_interrupting_active_work(tm
         events,
         FakeEngine(started=started, release=release),
         load_calls,
-        ["task-turbo", "task-medium"],
+        ["task-primary", "task-light"],
     )
     try:
         runtime.handle_command(
-            start_command("req-turbo", first, model_id="large-v3-turbo")
+            start_command("req-primary", first, model_id="qwen3-asr-1.7b")
         )
         assert started.wait(3)
-        runtime.handle_command(start_command("req-medium", second, model_id="medium"))
+        runtime.handle_command(start_command("req-light", second, model_id="qwen3-asr-0.6b"))
         release.set()
         assert runtime.wait_until_idle()
     finally:
         release.set()
         assert runtime.close(timeout=3)
 
-    assert load_calls == ["large-v3-turbo", "medium"]
+    assert load_calls == ["qwen3-asr-1.7b", "qwen3-asr-0.6b"]
     queued_events = [
         event
         for event in events
         if isinstance(event, EventMessage) and event.event is EventCode.TASK_QUEUED
     ]
     assert [event.data["model_id"] for event in queued_events] == [
-        "large-v3-turbo",
-        "medium",
+        "qwen3-asr-1.7b",
+        "qwen3-asr-0.6b",
     ]
 
 
@@ -334,7 +333,7 @@ def test_queued_tasks_freeze_automatically_resolved_hardware(tmp_path):
             ),
             HardwareInfo(
                 device="cpu",
-                compute_type="int8",
+                compute_type="float32",
                 cuda_available=False,
                 gpu_name=None,
                 cuda_version=None,
@@ -370,8 +369,8 @@ def test_queued_tasks_freeze_automatically_resolved_hardware(tmp_path):
         assert runtime.close(timeout=3)
 
     assert loaded == [
-        ("large-v3-turbo", "cuda", "float16"),
-        ("large-v3-turbo", "cpu", "int8"),
+        ("qwen3-asr-1.7b", "cuda", "float16"),
+        ("qwen3-asr-1.7b", "cpu", "float32"),
     ]
     queued_events = [
         event
@@ -388,7 +387,7 @@ def test_queued_tasks_freeze_automatically_resolved_hardware(tmp_path):
         {
             "device": "cpu",
             "device_index": 0,
-            "compute_type": "int8",
+            "compute_type": "float32",
             "cpu_threads": 4,
         },
     ]
@@ -403,7 +402,7 @@ def test_queued_tasks_freeze_automatically_resolved_hardware(tmp_path):
         ),
         HardwareInfo(
             device="cpu",
-            compute_type="int8",
+            compute_type="float32",
             cuda_available=False,
             gpu_name=None,
             cuda_version=None,
@@ -450,8 +449,8 @@ def test_system_metrics_returns_read_only_machine_snapshot():
 
 
 def test_explicit_execution_freezes_queue_and_reuses_only_identical_constructor_settings(tmp_path):
-    from whisper_subtitle.infrastructure.hardware import HardwareDetector
-    from whisper_subtitle.infrastructure.whisper_engine import FasterWhisperEngine
+    from whisper_subtitle.infrastructure.torch_hardware import TorchHardwareDetector
+    from tests.test_qwen_backend import torch_stub
 
     started = threading.Event()
     release = threading.Event()
@@ -459,26 +458,16 @@ def test_explicit_execution_freezes_queue_and_reuses_only_identical_constructor_
     resolved = []
     constructed = []
     fake_model = FakeEngine(started=started, release=release)
-    detector = HardwareDetector(
-        lambda: SimpleNamespace(
-            get_cuda_device_count=lambda: 1,
-            get_supported_compute_types=lambda device, index: (
-                {"float16", "int8_float16"} if device == "cuda" else {"int8"}
-            ),
-        ),
-        lambda: (_ for _ in ()).throw(RuntimeError("no metadata")),
-    )
+    detector = TorchHardwareDetector(torch_stub)
 
     def resolve(settings):
         resolved.append(dict(settings))
         return detector.resolve(settings)
 
-    def factory(_model, **settings):
-        constructed.append(settings)
-        return fake_model
-
     def load(selected, location, model_id):
-        return FasterWhisperEngine.load(selected, location, model_name=model_id, model_factory=factory)
+        constructed.append(dict(device=selected.device, device_index=selected.device_index,
+                                compute_type=selected.compute_type, cpu_threads=selected.cpu_threads))
+        return fake_model
 
     runtime = WorkerRuntime(
         events.append,
@@ -487,13 +476,13 @@ def test_explicit_execution_freezes_queue_and_reuses_only_identical_constructor_
         hardware_resolver=resolve,
         engine_loader=load,
         media_duration_probe=lambda _path: (True, 12.5, None),
-        task_id_factory=iter(["task-gpu", "task-reuse", "task-quantized", "task-cpu"]).__next__,
+        task_id_factory=iter(["task-gpu", "task-reuse", "task-bfloat16", "task-cpu"]).__next__,
     )
     settings_list = [
         {"device": "cuda", "compute_type": "float16", "cpu_threads": 2},
         {"device": "cuda", "compute_type": "float16", "cpu_threads": 2},
-        {"device": "cuda", "compute_type": "int8_float16", "cpu_threads": 2},
-        {"device": "cpu", "compute_type": "int8", "cpu_threads": 0},
+        {"device": "cuda", "compute_type": "bfloat16", "cpu_threads": 2},
+        {"device": "cpu", "compute_type": "float32", "cpu_threads": 0},
     ]
     originals = [dict(settings) for settings in settings_list]
     try:
@@ -513,9 +502,9 @@ def test_explicit_execution_freezes_queue_and_reuses_only_identical_constructor_
 
     assert resolved == originals
     assert constructed == [
-        {"device": "cuda", "device_index": 0, "compute_type": "float16", "cpu_threads": 2, "num_workers": 1},
-        {"device": "cuda", "device_index": 0, "compute_type": "int8_float16", "cpu_threads": 2, "num_workers": 1},
-        {"device": "cpu", "device_index": 0, "compute_type": "int8", "cpu_threads": 0, "num_workers": 1},
+        {"device": "cuda", "device_index": 0, "compute_type": "float16", "cpu_threads": 2},
+        {"device": "cuda", "device_index": 0, "compute_type": "bfloat16", "cpu_threads": 2},
+        {"device": "cpu", "device_index": 0, "compute_type": "float32", "cpu_threads": 0},
     ]
     queued_events = [event for event in events if isinstance(event, EventMessage) and event.event is EventCode.TASK_QUEUED]
     assert [dict(event.data["hardware"]) for event in queued_events] == [
@@ -525,10 +514,10 @@ def test_explicit_execution_freezes_queue_and_reuses_only_identical_constructor_
 
 
 def test_unsupported_execution_fails_before_queue_or_model_loading(tmp_path):
-    from whisper_subtitle.infrastructure.hardware import HardwareDetector
+    from whisper_subtitle.infrastructure.torch_hardware import TorchHardwareDetector
 
     events = []
-    detector = HardwareDetector(lambda: SimpleNamespace(get_cuda_device_count=lambda: 0))
+    detector = TorchHardwareDetector(lambda: SimpleNamespace(cuda=SimpleNamespace(device_count=lambda: 0)))
     runtime = WorkerRuntime(
         events.append,
         environment_checker=lambda: [],
@@ -549,11 +538,11 @@ def test_unsupported_execution_fails_before_queue_or_model_loading(tmp_path):
 @pytest.mark.parametrize("fails", [False, True])
 def test_environment_capabilities_are_optional_and_failure_preserves_environment_result(fails):
     events = []
-    capabilities = {"cpu_threads": 16, "devices": [{"device": "cpu", "device_index": 0, "name": "CPU", "compute_types": ["int8"]}]}
+    capabilities = {"cpu_threads": 16, "devices": [{"device": "cpu", "device_index": 0, "name": "CPU", "compute_types": ["float32"]}]}
 
     def probe():
         if fails:
-            raise RuntimeError("CTranslate2 capability probe failed")
+            raise RuntimeError("PyTorch capability probe failed")
         return capabilities
 
     runtime = WorkerRuntime(events.append, environment_checker=lambda: [], hardware_capabilities_probe=probe)
@@ -566,10 +555,10 @@ def test_environment_capabilities_are_optional_and_failure_preserves_environment
     assert result["errors"] == ()
     if fails:
         assert "hardware_capabilities" not in result
-        assert result["hardware_error"] == "CTranslate2 capability probe failed"
+        assert result["hardware_error"] == "PyTorch capability probe failed"
     else:
         assert result["hardware_capabilities"]["cpu_threads"] == 16
-        assert result["hardware_capabilities"]["devices"][0]["compute_types"] == ("int8",)
+        assert result["hardware_capabilities"]["devices"][0]["compute_types"] == ("float32",)
 
 
 def test_media_inspect_uses_metadata_cache_and_returns_unknown_duration(tmp_path):
@@ -620,7 +609,7 @@ def test_v1_model_commands_load_and_unload_with_automatic_hardware():
             CommandMessage(
                 "req-model-load",
                 CommandMethod.MODEL_LOAD,
-                {"model_id": "large-v3-turbo"},
+                {"model_id": "qwen3-asr-1.7b"},
             )
         )
         assert runtime.model_cache.loaded
@@ -631,7 +620,7 @@ def test_v1_model_commands_load_and_unload_with_automatic_hardware():
     finally:
         assert runtime.close(timeout=3)
 
-    assert load_calls == ["large-v3-turbo"]
+    assert load_calls == ["qwen3-asr-1.7b"]
     completed = [
         event
         for event in events
@@ -639,7 +628,7 @@ def test_v1_model_commands_load_and_unload_with_automatic_hardware():
     ]
     assert [event.data["method"] for event in completed] == ["model.load", "model.unload"]
     assert completed[0].data["result"] == {
-        "model_id": "large-v3-turbo",
+        "model_id": "qwen3-asr-1.7b",
         "reused": False,
     }
     assert completed[1].data["result"] == {"unloaded": True}
@@ -706,7 +695,7 @@ def test_one_failed_inference_does_not_crash_dispatcher_or_reload_model(tmp_path
     finally:
         assert runtime.close(timeout=3)
 
-    assert load_calls == ["large-v3-turbo"]
+    assert load_calls == ["qwen3-asr-1.7b"]
     bad_terminal = task_events(events, "task-bad")[-1]
     good_terminal = task_events(events, "task-good")[-1]
     assert bad_terminal.event is EventCode.TASK_COMPLETED
@@ -739,12 +728,12 @@ def test_model_cache_releases_after_idle_timeout():
         engine_loader=load,
         idle_timeout_seconds=0.03,
     )
-    cache.load("large-v3-turbo", request_id="req-load")
+    cache.load("qwen3-asr-1.7b", request_id="req-load")
     deadline = time.monotonic() + 2
     while cache.loaded and time.monotonic() < deadline:
         time.sleep(0.01)
 
-    assert load_calls == ["large-v3-turbo"]
+    assert load_calls == ["qwen3-asr-1.7b"]
     assert not cache.loaded
     cache.close()
 

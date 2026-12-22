@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::env;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
@@ -38,6 +38,7 @@ use self::media::InspectionUpdate;
 #[cfg(test)]
 use self::media::{apply_media_inspections, inspect_input_paths};
 use self::model_catalog::DEFAULT_MODEL_ID;
+pub(crate) use self::model_catalog::SUPPORTED_MODEL_IDS;
 use self::models::{inspect_local_models, model_directory_target, packaged_worker_environment};
 use self::process::WorkerProcess;
 
@@ -235,7 +236,7 @@ pub struct WorkerManager {
     inspection_updates: Mutex<HashMap<String, InspectionUpdate>>,
     media_inspection_version: Mutex<Option<(u64, bool)>>,
     start_cancellation_generation: AtomicU64,
-    active_tasks: Mutex<HashMap<String, String>>,
+    active_tasks: Mutex<HashSet<String>>,
     logs: Mutex<VecDeque<String>>,
     request_sequence: AtomicU64,
     generation: AtomicU64,
@@ -257,7 +258,7 @@ impl WorkerManager {
             inspection_updates: Mutex::new(HashMap::new()),
             media_inspection_version: Mutex::new(None),
             start_cancellation_generation: AtomicU64::new(0),
-            active_tasks: Mutex::new(HashMap::new()),
+            active_tasks: Mutex::new(HashSet::new()),
             logs: Mutex::new(VecDeque::new()),
             request_sequence: AtomicU64::new(1),
             generation: AtomicU64::new(0),
@@ -424,7 +425,7 @@ impl WorkerManager {
     }
 
     pub fn environment_for_model(&self, model_id: &str) -> Result<Value, HostError> {
-        if !model_catalog::SUPPORTED_MODEL_IDS.contains(&model_id) {
+        if !SUPPORTED_MODEL_IDS.contains(&model_id) {
             return Err(HostError::new("request.invalid", "model_id is unsupported"));
         }
         self.send_generated_command(
@@ -748,9 +749,7 @@ impl WorkerManager {
             && let Some(runtime_root) = packaged_runtime_root(directory)
         {
             return Ok(WorkerLaunch {
-                program: runtime_root
-                    .join("worker")
-                    .join("whisper-subtitle-worker.exe"),
+                program: runtime_root.join("worker").join("whisper-worker.exe"),
                 arguments: Vec::new(),
                 working_directory: directory.to_path_buf(),
                 environment: packaged_worker_environment(directory, &runtime_root),
@@ -966,11 +965,7 @@ impl WorkerManager {
                     .or_else(|| message.get("taskId").and_then(Value::as_str))
                     && let Ok(mut active_tasks) = self.active_tasks.lock()
                 {
-                    let model_id = message
-                        .pointer("/data/model_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or(DEFAULT_MODEL_ID);
-                    active_tasks.insert(task_id.to_owned(), model_id.to_owned());
+                    active_tasks.insert(task_id.to_owned());
                 }
             }
             Some("task.completed" | "task.failed" | "task.cancelled") => {
@@ -997,11 +992,7 @@ impl WorkerManager {
         if let Some(summary) = worker_log_summary(&message) {
             self.push_log(summary);
         }
-        let task_model = message
-            .get("task_id")
-            .and_then(Value::as_str)
-            .and_then(|task_id| self.active_tasks.lock().ok()?.get(task_id).cloned());
-        for line in worker_quality_diagnostic_log_lines(&message, task_model.as_deref()) {
+        for line in worker_quality_diagnostic_log_lines(&message) {
             self.push_log(line);
         }
         (self.sink)(WORKER_MESSAGE_EVENT, message);
@@ -1117,7 +1108,7 @@ fn packaged_runtime_root(application_root: &Path) -> Option<PathBuf> {
     .find(|candidate| {
         candidate
             .join("worker")
-            .join("whisper-subtitle-worker.exe")
+            .join("whisper-worker.exe")
             .is_file()
     })
 }
@@ -1193,7 +1184,7 @@ mod tests {
     fn valid_draft() -> StartDraft {
         StartDraft {
             request_id: "desktop-1".to_owned(),
-            model_id: "large-v3-turbo".to_owned(),
+            model_id: super::default_model_id(),
             recognition_strategy: "stable_primary".to_owned(),
             finish_action: None,
             inputs: vec![BridgeInputSource {
@@ -1221,7 +1212,7 @@ mod tests {
     #[test]
     fn packaged_runtime_prefers_the_internal_release_layout() {
         let root = env::temp_dir().join(format!(
-            "whisper-subtitle-layout-{}-{}",
+            "whisper-layout-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1232,12 +1223,9 @@ mod tests {
         let legacy_worker = root.join("worker");
         fs::create_dir_all(&internal_worker).expect("internal worker directory");
         fs::create_dir_all(&legacy_worker).expect("legacy worker directory");
-        fs::write(
-            internal_worker.join("whisper-subtitle-worker.exe"),
-            b"internal",
-        )
-        .expect("internal worker marker");
-        fs::write(legacy_worker.join("whisper-subtitle-worker.exe"), b"legacy")
+        fs::write(internal_worker.join("whisper-worker.exe"), b"internal")
+            .expect("internal worker marker");
+        fs::write(legacy_worker.join("whisper-worker.exe"), b"legacy")
             .expect("legacy worker marker");
 
         assert_eq!(packaged_runtime_root(&root), Some(root.join("_internal")));
@@ -1263,7 +1251,7 @@ mod tests {
     fn converts_bridge_draft_to_exact_worker_shape() {
         let params = draft_to_protocol_params(valid_draft());
         assert_eq!(params["profile"]["base_preset_id"], json!("en_v1"));
-        assert_eq!(params["model_id"], json!("large-v3-turbo"));
+        assert_eq!(params["model_id"], json!("qwen3-asr-1.7b"));
         assert_eq!(params["recognition_strategy"], json!("stable_primary"));
         assert_eq!(params["output"]["txt"]["enabled"], json!(true));
         assert_eq!(params["output"]["root_directory"], Value::Null);
@@ -1276,7 +1264,7 @@ mod tests {
     fn freezes_explicit_execution_settings_without_inference_overrides() {
         let execution = json!({
             "device": "cuda",
-            "compute_type": "int8_float16",
+            "compute_type": "bfloat16",
             "device_index": 1,
             "cpu_threads": 8,
         });
@@ -1313,6 +1301,7 @@ mod tests {
             json!({"device": "mps"}),
             json!({"device": null}),
             json!({"compute_type": "invalid"}),
+            json!({"compute_type": "int8_float16"}),
             json!({"compute_type": false}),
             json!({"device_index": -1}),
             json!({"device_index": 32}),
@@ -1332,31 +1321,25 @@ mod tests {
     }
 
     #[test]
-    fn accepts_mixed_strategy_only_for_chinese_presets_and_freezes_it() {
-        let mut draft = valid_draft();
-        draft.base_preset_id = "cn2".to_owned();
-        draft.recognition_strategy = "mixed_zh_en".to_owned();
-        validate_start_draft(&draft).expect("mixed strategy is valid for cn2");
-        let params = draft_to_protocol_params(draft);
-        assert_eq!(params["recognition_strategy"], json!("mixed_zh_en"));
-
-        let mut english = valid_draft();
-        english.recognition_strategy = "mixed_zh_en".to_owned();
-        assert!(validate_start_draft(&english).is_err());
-
-        let mut detail = valid_draft();
-        detail.base_preset_id = "cn".to_owned();
-        detail.model_id = "large-v3".to_owned();
-        detail.recognition_strategy = "zh_detail_review".to_owned();
-        validate_start_draft(&detail).expect("detail strategy is valid for V3 Chinese preset");
-        let params = draft_to_protocol_params(detail);
-        assert_eq!(params["recognition_strategy"], json!("zh_detail_review"));
-
-        let mut hidden_model = valid_draft();
-        hidden_model.base_preset_id = "cn2".to_owned();
-        hidden_model.model_id = "small".to_owned();
-        hidden_model.recognition_strategy = "zh_detail_review".to_owned();
-        assert!(validate_start_draft(&hidden_model).is_err());
+    fn rejects_retired_models_and_secondary_recognition() {
+        for model in [
+            "tiny",
+            "base",
+            "small",
+            "medium",
+            "large-v3",
+            "large-v3-turbo",
+        ] {
+            let mut draft = valid_draft();
+            draft.model_id = model.to_owned();
+            assert!(validate_start_draft(&draft).is_err(), "{model}");
+        }
+        for strategy in ["mixed_zh_en", "zh_detail_review"] {
+            let mut draft = valid_draft();
+            draft.base_preset_id = "cn2".to_owned();
+            draft.recognition_strategy = strategy.to_owned();
+            assert!(validate_start_draft(&draft).is_err(), "{strategy}");
+        }
     }
 
     #[test]
@@ -1382,31 +1365,26 @@ mod tests {
     }
 
     #[test]
-    fn accepts_translation_guidance_and_repeat_overrides_for_english_presets() {
+    fn accepts_qwen_guidance_and_window_overrides() {
         let mut draft = valid_draft();
-        draft.model_id = "large-v3".to_owned();
+        draft.model_id = "qwen3-asr-0.6b".to_owned();
         draft.base_preset_id = "en_v2".to_owned();
-        draft.overrides = Map::from_iter([
-            ("task".to_owned(), json!("translate")),
-            ("initial_prompt".to_owned(), json!("CTranslate2\nWebView2")),
-            ("hotwords".to_owned(), json!("WhisperSubtitle Large V3")),
-            ("repetition_penalty".to_owned(), json!(1.15)),
-            ("no_repeat_ngram_size".to_owned(), json!(3)),
-            ("prompt_reset_on_temperature".to_owned(), json!(0.7)),
-            ("temperature".to_owned(), json!(0.0)),
-        ]);
-
-        validate_start_draft(&draft).expect("valid advanced overrides");
+        let overrides = json!({
+            "language": "en",
+            "initial_prompt": "Qwen\nWebView2",
+            "hotwords": "Whisper",
+            "chunk_length": 20,
+            "max_new_tokens": 350,
+            "speech_pad_ms": 400,
+        });
+        draft.overrides = overrides.as_object().unwrap().clone();
+        validate_start_draft(&draft).expect("valid Qwen overrides");
         let params = draft_to_protocol_params(draft);
-        assert_eq!(params["profile"]["overrides"]["task"], json!("translate"));
-        assert_eq!(
-            params["profile"]["overrides"]["initial_prompt"],
-            json!("CTranslate2\nWebView2")
-        );
+        assert_eq!(params["profile"]["overrides"], overrides);
     }
 
     #[test]
-    fn rejects_translation_for_chinese_presets_and_invalid_prompt_text() {
+    fn rejects_translation_for_all_presets_and_invalid_prompt_text() {
         let mut translated = valid_draft();
         translated.base_preset_id = "cn2".to_owned();
         translated
@@ -1414,12 +1392,12 @@ mod tests {
             .insert("task".to_owned(), json!("translate"));
         assert!(validate_start_draft(&translated).is_err());
 
-        let mut turbo_translation = valid_draft();
-        turbo_translation.base_preset_id = "en_v2".to_owned();
-        turbo_translation
+        let mut english_translation = valid_draft();
+        english_translation.base_preset_id = "en_v2".to_owned();
+        english_translation
             .overrides
             .insert("task".to_owned(), json!("translate"));
-        assert!(validate_start_draft(&turbo_translation).is_err());
+        assert!(validate_start_draft(&english_translation).is_err());
 
         let mut invalid_prompt = valid_draft();
         invalid_prompt
@@ -1503,7 +1481,7 @@ mod tests {
     #[test]
     fn recursively_counts_only_supported_media() {
         let root = env::temp_dir().join(format!(
-            "whisper-subtitle-inspect-{}-{}",
+            "whisper-inspect-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1561,72 +1539,51 @@ mod tests {
     #[test]
     fn discovers_exact_managed_and_hugging_face_models() {
         let root = env::temp_dir().join(format!(
-            "whisper-subtitle-models-{}-{}",
+            "whisper-models-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .expect("system clock")
                 .as_nanos()
         ));
-        let turbo = root.join("large-v3-turbo");
-        let medium = root
+        let asr = root
             .join("hub")
-            .join("models--Systran--faster-whisper-medium")
+            .join("models--Qwen--Qwen3-ASR-1.7B-hf")
             .join("snapshots")
             .join("revision");
-        let legacy_turbo = root
-            .join("hub")
-            .join("models--Systran--faster-whisper-large-v3-turbo")
-            .join("snapshots")
-            .join("legacy-revision");
-        fs::create_dir_all(&turbo).expect("turbo model directory");
-        fs::create_dir_all(&medium).expect("medium snapshot directory");
-        fs::create_dir_all(&legacy_turbo).expect("legacy turbo snapshot directory");
-        for directory in [&turbo, &medium, &legacy_turbo] {
-            fs::write(directory.join("config.json"), b"{}").expect("model config");
-            fs::write(directory.join("model.bin"), b"model").expect("model binary");
+        for asset in super::model_catalog::MODEL_ASSETS {
+            let path = match asset.id {
+                "qwen3-asr-1.7b" => asr.clone(),
+                "qwen3-asr-0.6b" => continue,
+                _ => root.join(asset.id),
+            };
+            fs::create_dir_all(&path).unwrap();
+            for name in asset.required_files {
+                fs::write(path.join(name), b"{}").unwrap();
+            }
+            let config = json!({"model_type": asset.config_model_type, "architectures": [asset.config_architecture]});
+            fs::write(path.join("config.json"), config.to_string()).unwrap();
+            fs::write(path.join("model.safetensors"), b"weights").unwrap();
         }
-
         let models = inspect_local_models(&root);
+        assert_eq!(models.len(), 2);
+        assert_eq!(model_directory_target(&root, "qwen3-asr-1.7b"), Some(asr));
         assert_eq!(
-            models.len(),
-            super::model_catalog::SUPPORTED_MODEL_IDS.len()
+            model_directory_target(&root, "qwen3-asr-0.6b"),
+            Some(root.clone())
         );
-        assert_eq!(
-            model_directory_target(&root, "medium"),
-            Some(medium.clone())
-        );
-        assert_eq!(model_directory_target(&root, "tiny"), Some(root.clone()));
         assert_eq!(model_directory_target(&root, "..\\other"), None);
         assert!(
             models
                 .iter()
-                .find(|item| item.id == "medium")
-                .unwrap()
-                .installed
-        );
-        fs::remove_dir_all(&turbo).expect("remove managed turbo model");
-        let models = inspect_local_models(&root);
-        assert!(
-            models
-                .iter()
-                .find(|item| item.id == "large-v3-turbo")
-                .unwrap()
-                .path
-                .as_deref()
-                .is_some_and(|path| path.contains("models--Systran--faster-whisper-large-v3-turbo"))
-        );
-        assert!(
-            models
-                .iter()
-                .find(|item| item.id == "large-v3-turbo")
+                .find(|item| item.id == "qwen3-asr-1.7b")
                 .unwrap()
                 .installed
         );
         assert!(
             !models
                 .iter()
-                .find(|item| item.id == "large-v3")
+                .find(|item| item.id == "qwen3-asr-0.6b")
                 .unwrap()
                 .installed
         );
@@ -1662,88 +1619,6 @@ mod tests {
             "data": {"method": "system.metrics", "result": {}}
         });
         assert_eq!(worker_log_summary(&completion), None);
-    }
-
-    #[test]
-    fn formats_every_quality_diagnostic_for_worker_logs() {
-        let progress = json!({
-            "schema_version": 1,
-            "type": "event",
-            "event": "task.progress",
-            "task_id": "task-12345678",
-            "data": {
-                "stage": "transcription.running",
-                "current": 1,
-                "total": 1,
-                "quality_diagnostics": {
-                    "detected_language": "zh",
-                    "language_probability": 0.91,
-                    "segment_count": 2,
-                    "fallback_segment_count": 1,
-                    "max_temperature": 0.4,
-                    "low_confidence_count": 1,
-                    "recognition_strategy": "mixed_zh_en",
-                    "rejected_region_count": 0,
-                    "detail_candidates": [{
-                        "start": 35.0,
-                        "end": 40.0,
-                        "chinese_probability": 0.94,
-                        "primary_text": "拟太环境",
-                        "candidate_text": "拟态环境",
-                        "decision": "replaced",
-                        "reason": "hotword_recovered",
-                        "primary_word_probability": 0.62,
-                        "candidate_word_probability": 0.91,
-                        "primary_log_probability": -0.85,
-                        "candidate_log_probability": -0.62,
-                        "recovered_hotwords": ["拟态"]
-                    }],
-                    "language_regions": [{
-                        "start": 25.0,
-                        "end": 31.0,
-                        "top_language": "en",
-                        "top_probability": 0.92,
-                        "english_probability": 0.92,
-                        "chinese_probability": 0.03,
-                        "primary_text": "错误中文",
-                        "candidate_text": "I'm free.",
-                        "decision": "replaced",
-                        "reason": null
-                    }],
-                    "hotword_audit": {
-                        "term_count": 2,
-                        "matched_count": 1,
-                        "missing_count": 1,
-                        "matched_terms": ["Walter Lippmann"],
-                        "missing_terms": ["simulacra-self"],
-                        "omitted_term_count": 0
-                    },
-                    "segments": [{
-                        "index": 1,
-                        "start": 3.0,
-                        "end": 5.0,
-                        "text": "需要复核",
-                        "temperature": 0.4,
-                        "avg_logprob": -1.2,
-                        "compression_ratio": 2.5,
-                        "no_speech_prob": 0.1,
-                        "reasons": ["fallback_temperature"]
-                    }]
-                }
-            }
-        });
-
-        let lines = worker_quality_diagnostic_log_lines(&progress, Some("large-v3-turbo"));
-        assert_eq!(lines.len(), 5);
-        assert!(lines[0].contains("复杂中英混合"));
-        assert!(lines[0].contains("需复核 1"));
-        assert!(lines[1].contains("需要复核"));
-        assert!(lines[1].contains("logprob=-1.200"));
-        assert!(lines[2].contains("language region"));
-        assert!(lines[2].contains("second=I'm free."));
-        assert!(lines[3].contains("Chinese detail candidate"));
-        assert!(lines[3].contains("first=拟太环境"));
-        assert!(lines[4].contains("missing [simulacra-self]"));
     }
 
     #[test]
@@ -1872,7 +1747,6 @@ mod tests {
                 }}
             }), generation);
             let logs = manager.logs().join("\n");
-            assert!(logs.contains("当前模型未提供这些解码质量指标"), "{logs}");
             assert!(!logs.contains("温度回退 0"), "{logs}");
             assert!(!logs.contains("需复核 0"), "{logs}");
             assert!(logs.contains("language zh"), "{logs}");
@@ -1882,14 +1756,13 @@ mod tests {
     }
 
     #[test]
-    fn late_quality_without_a_queued_model_does_not_assume_whisper_assessment() {
+    fn late_quality_preserves_terms_without_inventing_metrics() {
         let message = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../tests/fixtures/qwen_quality_progress.json"
         )))
         .unwrap();
-        let logs = worker_quality_diagnostic_log_lines(&message, None).join("\n");
-        assert!(logs.contains("缺少任务模型信息"), "{logs}");
+        let logs = worker_quality_diagnostic_log_lines(&message).join("\n");
         assert!(!logs.contains("需复核 0"), "{logs}");
         assert!(!logs.contains("温度回退 0"), "{logs}");
         assert!(logs.contains("matched [拟态]"), "{logs}");
@@ -1964,7 +1837,7 @@ mod tests {
 
         let draft = StartDraft {
             request_id: "batch4-real-gpu".to_owned(),
-            model_id: "large-v3-turbo".to_owned(),
+            model_id: super::default_model_id(),
             recognition_strategy: "stable_primary".to_owned(),
             finish_action: None,
             inputs: vec![BridgeInputSource {
@@ -1980,7 +1853,7 @@ mod tests {
                 root_directory: Some(output_root.to_string_lossy().into_owned()),
                 txt_enabled: true,
                 markdown_enabled: true,
-                srt_enabled: false,
+                srt_enabled: true,
                 preserve_source_txt: false,
                 preserve_source_markdown: false,
                 conflict_policy: "auto_rename".to_owned(),
@@ -2019,7 +1892,7 @@ mod tests {
         let outputs = completed["data"]["outputs"]
             .as_array()
             .expect("completed outputs");
-        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs.len(), 3);
         assert!(outputs.iter().all(|path| {
             path.as_str()
                 .map(PathBuf::from)

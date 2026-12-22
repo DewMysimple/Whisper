@@ -3,7 +3,7 @@ setlocal DisableDelayedExpansion
 
 pushd "%~dp0"
 if errorlevel 1 (
-    echo Unable to open the WhisperSubtitle project directory.
+    echo Unable to open the Whisper project directory.
     pause
     endlocal & exit /b 1
 )

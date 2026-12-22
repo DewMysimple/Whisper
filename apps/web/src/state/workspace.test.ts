@@ -19,7 +19,7 @@ const RUNNING_TASK: TaskSnapshot = {
   title: '访谈 01.mp4',
   sourceCount: 1,
   presetId: 'cn',
-  modelId: 'large-v3-turbo',
+  modelId: 'qwen3-asr-1.7b',
   isCustom: false,
   status: 'running',
   progress: 20,
@@ -403,7 +403,7 @@ describe('workspace terminal event notifications', () => {
           status: 'completed',
           draft: {
             inputs: [],
-            modelId: 'large-v3-turbo',
+            modelId: 'qwen3-asr-1.7b',
             basePresetId: 'cn',
             profileMode: 'transcript',
             overrides: {},
@@ -510,10 +510,10 @@ describe('workspace terminal event notifications', () => {
   it('freezes a shutdown draft and submits it only after explicit confirmation', async () => {
     const listModels = vi.spyOn(desktopBridge, 'listLocalModels').mockResolvedValue([
       {
-        id: 'large-v3-turbo',
-        label: 'Large V3 Turbo',
+        id: 'qwen3-asr-1.7b',
+        label: 'Qwen3-ASR 1.7B',
         installed: true,
-        path: 'F:\\WhisperSubtitle\\models\\large-v3-turbo',
+        path: 'F:\\Whisper\\models\\qwen3-asr-1.7b',
         sizeBytes: 1,
         detail: 'installed',
       },
@@ -532,7 +532,7 @@ describe('workspace terminal event notifications', () => {
         },
       ],
       finishAction: 'shutdown',
-      selectedModelId: 'large-v3-turbo',
+      selectedModelId: 'qwen3-asr-1.7b',
       selectedPresetId: 'cn2',
       profileMode: 'transcript',
       parameters: { ...getPreset('cn2').parameters },
@@ -583,10 +583,10 @@ describe('workspace terminal event notifications', () => {
   it('keeps the frozen draft on conflict and submits overwrite only after confirmation', async () => {
     const listModels = vi.spyOn(desktopBridge, 'listLocalModels').mockResolvedValue([
       {
-        id: 'large-v3-turbo',
-        label: 'Large V3 Turbo',
+        id: 'qwen3-asr-1.7b',
+        label: 'Qwen3-ASR 1.7B',
         installed: true,
-        path: 'F:\\WhisperSubtitle\\models\\large-v3-turbo',
+        path: 'F:\\Whisper\\models\\qwen3-asr-1.7b',
         sizeBytes: 1,
         detail: 'installed',
       },
@@ -609,7 +609,7 @@ describe('workspace terminal event notifications', () => {
           valid: true,
         },
       ],
-      selectedModelId: 'large-v3-turbo',
+      selectedModelId: 'qwen3-asr-1.7b',
       selectedPresetId: 'cn2',
       profileMode: 'transcript',
       parameters: { ...getPreset('cn2').parameters },
@@ -704,10 +704,10 @@ describe('workspace terminal event notifications', () => {
   it('submits the exact en_v2 preset selected in the transcription panel', async () => {
     const listModels = vi.spyOn(desktopBridge, 'listLocalModels').mockResolvedValue([
       {
-        id: 'large-v3-turbo',
-        label: 'Large V3 Turbo',
+        id: 'qwen3-asr-1.7b',
+        label: 'Qwen3-ASR 1.7B',
         installed: true,
-        path: 'F:\\WhisperSubtitle\\models\\large-v3-turbo',
+        path: 'F:\\Whisper\\models\\qwen3-asr-1.7b',
         sizeBytes: 1,
         detail: 'installed',
       },
@@ -725,7 +725,7 @@ describe('workspace terminal event notifications', () => {
           valid: true,
         },
       ],
-      selectedModelId: 'large-v3-turbo',
+      selectedModelId: 'qwen3-asr-1.7b',
       environment: null,
       selectedPresetId: 'en_v2',
       profileMode: 'transcript',
@@ -751,12 +751,33 @@ describe('workspace terminal event notifications', () => {
     expect(start.mock.calls[0]?.[0]).toMatchObject({
       basePresetId: 'en_v2',
       profileMode: 'transcript',
-      effectiveParameters: expect.objectContaining({
-        condition_on_previous_text: false,
-      }),
+      effectiveParameters: getPreset('en_v2').parameters,
     });
     start.mockRestore();
     listModels.mockRestore();
+  });
+
+  it('blocks retired models from both retry and resume even with a valid-looking Qwen draft', async () => {
+    const original = useWorkspace.getInitialState().tasks[0]!;
+    const task = {
+      ...original,
+      modelId: 'large-v3-turbo',
+      status: 'failed' as const,
+      mediaStates: [
+        { path: 'old.wav', stage: '', elapsedSeconds: 1, status: 'failed' as const, progress: 0 },
+      ],
+    };
+    useWorkspace.setState({ tasks: [task] });
+    const inspect = vi.spyOn(desktopBridge, 'inspectPaths');
+    const start = vi.spyOn(desktopBridge, 'startTranscription');
+    await useWorkspace.getState().retryTask(task.id);
+    expect(useWorkspace.getState().lastError).toContain('旧模型');
+    await useWorkspace.getState().resumeTask(task.id);
+    expect(useWorkspace.getState().lastError).toContain('旧模型');
+    expect(inspect).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    inspect.mockRestore();
+    start.mockRestore();
   });
 
   it('resumes only unfinished media while preserving completed output paths', async () => {
@@ -765,10 +786,10 @@ describe('workspace terminal event notifications', () => {
     const completedOutput = 'D:\\Text\\one.txt';
     const listModels = vi.spyOn(desktopBridge, 'listLocalModels').mockResolvedValue([
       {
-        id: 'large-v3-turbo',
-        label: 'Large V3 Turbo',
+        id: 'qwen3-asr-1.7b',
+        label: 'Qwen3-ASR 1.7B',
         installed: true,
-        path: 'F:\\WhisperSubtitle\\models\\large-v3-turbo',
+        path: 'F:\\Whisper\\models\\qwen3-asr-1.7b',
         sizeBytes: 1,
         detail: 'installed',
       },
@@ -830,7 +851,7 @@ describe('workspace terminal event notifications', () => {
             mediaCount: 2,
           },
         ],
-        modelId: 'large-v3-turbo',
+        modelId: 'qwen3-asr-1.7b',
         recognitionStrategy: 'mixed_zh_en',
         basePresetId: 'cn2',
         profileMode: 'transcript',
@@ -896,10 +917,10 @@ describe('workspace terminal event notifications', () => {
       const missingOutput = 'D:\\Text\\one.txt';
       const listModels = vi.spyOn(desktopBridge, 'listLocalModels').mockResolvedValue([
         {
-          id: 'large-v3-turbo',
-          label: 'Large V3 Turbo',
+          id: 'qwen3-asr-1.7b',
+          label: 'Qwen3-ASR 1.7B',
           installed: true,
-          path: 'F:\\WhisperSubtitle\\models\\large-v3-turbo',
+          path: 'F:\\Whisper\\models\\qwen3-asr-1.7b',
           sizeBytes: 1,
           detail: 'installed',
         },
@@ -921,7 +942,7 @@ describe('workspace terminal event notifications', () => {
         .mockResolvedValue({ taskId: 'task-resumed-missing' });
       const draft = {
         inputs: [],
-        modelId: 'large-v3-turbo' as const,
+        modelId: 'qwen3-asr-1.7b' as const,
         basePresetId: 'cn2' as const,
         profileMode: 'transcript' as const,
         overrides: {},

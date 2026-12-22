@@ -1,10 +1,6 @@
 //! Validation for desktop transcription start drafts.
 
-use serde_json::{Map, Value};
-
-use super::model_catalog::{
-    SECONDARY_RECOGNITION_MODEL_IDS, SUPPORTED_MODEL_IDS, TRANSLATION_MODEL_IDS,
-};
+use super::model_catalog::SUPPORTED_MODEL_IDS;
 use super::{HostError, StartDraft};
 use crate::protocol::valid_identifier;
 
@@ -21,16 +17,10 @@ pub(super) fn validate_start_draft(draft: &StartDraft) -> Result<(), HostError> 
     if !SUPPORTED_MODEL_IDS.contains(&draft.model_id.as_str()) {
         return Err(HostError::new("request.invalid", "model_id is unsupported"));
     }
-    if !matches!(
-        draft.recognition_strategy.as_str(),
-        "stable_primary" | "mixed_zh_en" | "zh_detail_review"
-    ) || (draft.recognition_strategy != "stable_primary"
-        && (!matches!(draft.base_preset_id.as_str(), "cn" | "cn2")
-            || !SECONDARY_RECOGNITION_MODEL_IDS.contains(&draft.model_id.as_str())))
-    {
+    if draft.recognition_strategy != "stable_primary" {
         return Err(HostError::new(
             "request.invalid",
-            "recognition_strategy is unsupported for the selected preset",
+            "recognition_strategy is unsupported",
         ));
     }
     if draft
@@ -60,7 +50,14 @@ pub(super) fn validate_start_draft(draft: &StartDraft) -> Result<(), HostError> 
     ) {
         return Err(HostError::new("request.invalid", "base preset is invalid"));
     }
-    validate_overrides(&draft.overrides, &draft.base_preset_id, &draft.model_id)?;
+    for (name, value) in &draft.overrides {
+        if !super::option_validation::valid_parameter(name, value) {
+            return Err(HostError::new(
+                "request.invalid",
+                format!("invalid parameter override: {name}"),
+            ));
+        }
+    }
     if draft
         .execution
         .as_ref()
@@ -110,43 +107,6 @@ pub(super) fn validate_start_draft(draft: &StartDraft) -> Result<(), HostError> 
             "request.invalid",
             "custom output requires an output root directory",
         ));
-    }
-    Ok(())
-}
-
-fn validate_overrides(
-    overrides: &Map<String, Value>,
-    base_preset_id: &str,
-    model_id: &str,
-) -> Result<(), HostError> {
-    use super::model_catalog::{QWEN_LANGUAGES, QWEN_MODEL_IDS, QWEN_PARAMETER_NAMES};
-    for (name, value) in overrides {
-        if QWEN_MODEL_IDS.contains(&model_id)
-            && (!QWEN_PARAMETER_NAMES.contains(&name.as_str())
-                || (name == "language"
-                    && !value.is_null()
-                    && !value.as_str().is_some_and(|v| QWEN_LANGUAGES.contains(&v))))
-        {
-            return Err(HostError::new(
-                "request.invalid",
-                format!("unsupported parameter for {model_id}: {name}"),
-            ));
-        }
-        let valid = match name.as_str() {
-            "task" => value.as_str().is_some_and(|task| {
-                task == "transcribe"
-                    || (task == "translate"
-                        && TRANSLATION_MODEL_IDS.contains(&model_id)
-                        && matches!(base_preset_id, "en_v1" | "en_v2"))
-            }),
-            _ => super::option_validation::valid_parameter(name, value),
-        };
-        if !valid {
-            return Err(HostError::new(
-                "request.invalid",
-                format!("invalid parameter override: {name}"),
-            ));
-        }
     }
     Ok(())
 }

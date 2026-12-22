@@ -1,4 +1,4 @@
-"""Time-aware plain-text and Markdown layout for real Whisper segments."""
+"""Time-aware plain-text and Markdown layout for timed speech segments."""
 
 from __future__ import annotations
 

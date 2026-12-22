@@ -77,8 +77,8 @@ def test_registry_rejects_unknown_strategy_and_wrong_parameter_type():
         )
 
     params = PRESETS[0].transcription_options()
-    params["beam_size"] = True
-    with pytest.raises(ValueError, match="beam_size must be int"):
+    params["chunk_length"] = True
+    with pytest.raises(ValueError, match="invalid override for chunk_length"):
         validate_registry([replace(PRESETS[0], params=params)])
 
 

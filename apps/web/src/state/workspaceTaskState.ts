@@ -1,10 +1,14 @@
 import type {
   DesktopEvent,
   TaskSnapshot,
+  TranscriptionDraft,
   TaskStatus,
   TaskMediaSnapshot,
   OutputPathStatus,
 } from '../contracts/desktop';
+import { isModelId } from '../data/models';
+import { isExecutionOptions } from './executionOptions';
+import { isParameters, isParameterOverrides } from './parameterValidation';
 
 export function isTerminalTaskStatus(status: TaskStatus): boolean {
   return status === 'completed' || status === 'failed' || status === 'cancelled';
@@ -32,6 +36,20 @@ export function taskOutputPaths(task: TaskSnapshot | undefined): string[] {
   ];
 }
 
+export function hasReusableDraft(
+  task: TaskSnapshot,
+): task is TaskSnapshot & { draft: TranscriptionDraft } {
+  const { draft } = task;
+  return (
+    !!draft &&
+    isModelId(task.modelId) &&
+    task.modelId === draft.modelId &&
+    isParameterOverrides(draft.overrides) &&
+    isParameters(draft.effectiveParameters) &&
+    (draft.execution === undefined || isExecutionOptions(draft.execution))
+  );
+}
+
 export function canResumeTask(task: TaskSnapshot): boolean {
   if (!isTerminalTaskStatus(task.status)) return false;
   const mediaStates = task.mediaStates ?? [];
@@ -42,7 +60,7 @@ export function canResumeTask(task: TaskSnapshot): boolean {
   )
     return false;
   return (
-    task.draft !== undefined &&
+    hasReusableDraft(task) &&
     mediaStates.some((m) => m.status !== 'skipped') &&
     (task.status !== 'completed' || task.outputAvailability === 'missing')
   );

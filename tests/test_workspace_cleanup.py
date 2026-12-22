@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from release_fixtures import write_standard_models
+
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CLEANUP_SCRIPT = REPOSITORY_ROOT / "tools" / "maintenance" / "clean_workspace.ps1"
@@ -21,12 +23,15 @@ def _prepare_repository(tmp_path: Path) -> Path:
     release_tools.mkdir(parents=True)
     shutil.copy2(REPOSITORY_ROOT / "tools/release/generate_release_manifest.py", release_tools)
 
+    shutil.copytree(REPOSITORY_ROOT / "src/whisper_subtitle", repository / "src/whisper_subtitle",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+
     (repository / ".gitignore").write_text(
         "build/\n.pytest_cache/\n__pycache__/\ndist/\nmodels/\nwhisper_env/\nnode_modules/\n",
         encoding="utf-8",
     )
     source_file = repository / "src" / "package" / "module.py"
-    source_file.parent.mkdir(parents=True)
+    source_file.parent.mkdir(parents=True, exist_ok=True)
     source_file.write_text("VALUE = 1\n", encoding="utf-8")
 
     subprocess.run(["git", "init", "--quiet", str(repository)], check=True)
@@ -63,7 +68,7 @@ def test_workspace_cleanup_removes_only_generated_whitelist(tmp_path: Path) -> N
 
     protected_files = [
         repository / "src" / "package" / "module.py",
-        repository / "dist" / "WhisperSubtitle" / "WhisperSubtitle.exe",
+        repository / "dist" / "Whisper" / "Whisper.exe",
         repository / "models" / "current-model" / "model.bin",
         repository / "whisper_env" / "Scripts" / "python.exe",
         repository / "node_modules" / ".pnpm" / "package.json",
@@ -103,9 +108,9 @@ def test_workspace_cleanup_refuses_tracked_content(tmp_path: Path) -> None:
 
 
 def _portable_release(repository: Path) -> Path:
-    root = repository / "dist" / "WhisperSubtitle"
-    for relative in ("WhisperSubtitle.exe", "WhisperSubtitle-CLI.exe", "_internal/worker/whisper-subtitle-worker.exe",
-                     "_internal/models/large-v3-turbo/model.bin"):
+    root = repository / "dist" / "Whisper"
+    write_standard_models(root / "_internal/models")
+    for relative in ("Whisper.exe", "Whisper-CLI.exe", "_internal/worker/whisper-worker.exe"):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"current")
@@ -117,29 +122,29 @@ def _portable_release(repository: Path) -> Path:
 def test_prune_removes_old_releases_and_archive_but_keeps_current(tmp_path: Path) -> None:
     repository = _prepare_repository(tmp_path)
     root = _portable_release(repository)
-    old = root.parent / "WhisperSubtitle.previous-20260927"
+    old = root.parent / "Whisper.previous-20260927"
     old.mkdir()
     (old / "old.exe").write_bytes(b"old")
-    archive = root.parent / "WhisperSubtitle.zip"
+    archive = root.parent / "Whisper.zip"
     archive.write_bytes(b"zip")
     unrelated = root.parent / "user-export.zip"
     unrelated.write_bytes(b"user")
-    checksum = root.parent / "WhisperSubtitle.sha256"
-    checksum.write_text("hash  WhisperSubtitle.zip\nhash  WhisperSubtitle/WhisperSubtitle.exe\n")
+    checksum = root.parent / "Whisper.sha256"
+    checksum.write_text("hash  Whisper.zip\nhash  Whisper/Whisper.exe\n")
     preview = _run_cleanup(repository, prune=True)
     assert preview.returncode == 0, preview.stderr
     assert archive.exists() and old.exists()
     applied = _run_cleanup(repository, apply=True, prune=True)
     assert applied.returncode == 0, applied.stderr
     assert not old.exists() and not archive.exists()
-    assert unrelated.exists() and (root / "WhisperSubtitle.exe").exists()
-    assert "WhisperSubtitle.zip" not in checksum.read_text()
+    assert unrelated.exists() and (root / "Whisper.exe").exists()
+    assert "Whisper.zip" not in checksum.read_text()
 
 
 def test_prune_refuses_invalid_current_release_before_any_deletion(tmp_path: Path) -> None:
     repository = _prepare_repository(tmp_path)
     root = _portable_release(repository)
-    (root / "WhisperSubtitle.exe").write_bytes(b"corrupt")
+    (root / "Whisper.exe").write_bytes(b"corrupt")
     build = repository / "build"
     build.mkdir()
     (build / "keep").write_bytes(b"evidence")
@@ -177,11 +182,11 @@ def test_archive_command_builds_zip_on_demand_with_valid_checksums(tmp_path: Pat
     result = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                              str(repository / "tools/release/archive.ps1")], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    with zipfile.ZipFile(root.parent / "WhisperSubtitle.zip") as archive:
+    with zipfile.ZipFile(root.parent / "Whisper.zip") as archive:
         assert archive.testzip() is None
-        assert "WhisperSubtitle.exe" in archive.namelist()
-        assert "WhisperSubtitle-CLI.exe" in archive.namelist()
-        assert len(archive.namelist()) == 5
-    for line in (root.parent / "WhisperSubtitle.sha256").read_text().splitlines():
+        assert "Whisper.exe" in archive.namelist()
+        assert "Whisper-CLI.exe" in archive.namelist()
+        assert len(archive.namelist()) == sum(p.is_file() for p in root.rglob("*"))
+    for line in (root.parent / "Whisper.sha256").read_text().splitlines():
         digest, name = line.split("  ", 1)
         assert hashlib.sha256((root.parent / name).read_bytes()).hexdigest() == digest

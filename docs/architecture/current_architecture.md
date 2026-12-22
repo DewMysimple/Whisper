@@ -2,9 +2,7 @@
 
 ## 总览
 
-工程采用实用型分层架构：domain 保存纯业务契约和规则；infrastructure 封装硬件、模型和文件系统；application 编排单次或批量转录；presentation 适配 CLI/JSONL；worker 适配长期运行的 Desktop IPC；Tauri/React 负责正式桌面表现层与进程宿主。
-
-新架构批次 2 已增加 `python -m whisper_subtitle worker`、stdin/stdout 协议循环、串行任务队列、取消、模型缓存/空闲释放和可配置输出。批次 3 建立 Tauri 2 / React/TypeScript WebView2 桌面骨架；批次 4 已通过受控子进程、严格协议校验和 typed Tauri bridge 连接该 Worker；批次 5 增加版本化设置、任务历史与重试、真实性能趋势、受限输出预览和可访问交互；批次 6 增加 PyInstaller onedir Worker、NSIS 离线安装介质和完整便携目录；批次 7 将 Tauri EXE 设为唯一桌面入口并退役 PyQt5 与 VBS 启动层。
+Whisper 采用 Tauri 2、React/TypeScript 和常驻 Python Worker。桌面、CLI 和本地自动化共同使用转录服务。当前引擎为 Qwen3-ASR，默认 1.7B，轻量选项为 0.6B。`TranscriptionEngine` 隔离具体推理库，未来更换模型时可以继续复用任务调度、文件发现、字幕排版和原子写入。
 
 ```mermaid
 flowchart TD
@@ -38,23 +36,27 @@ Tauri Host 是 WebView 与 Worker 之间唯一的运行时边界：前端不能�
 ```text
 src/whisper_subtitle/
 ├── application/
-│   ├── transcribe.py          # 唯一转录用例与批处理编排
-│   └── recognition_passes.py  # 混合语言/中文细节复核阶段
+│   └── transcribe.py          # 统一转录用例与批处理编排
 ├── domain/
 │   ├── contracts.py           # Preset、请求、结果、进度事件
 │   ├── models.py              # 模型身份、能力与仓库映射唯一注册表
 │   ├── execution.py           # 后端中立 HardwareInfo 与任务执行设置校验
 │   ├── presets.py             # 四 preset 的唯一注册表
+│   ├── parameters.py          # 公开参数、取值范围与 IPC 参数定义
+│   ├── backend_parameters.py  # Qwen 默认值和对齐语言
+│   ├── alignment.py           # 逐词时间戳映射和完整性检查
+│   ├── subtitles.py           # 字幕分组、时间轴和 SRT 排版
 │   ├── transcription.py       # 引擎协议
 │   └── postprocess/           # 纯文本与片段后处理
 ├── infrastructure/
-│   ├── cuda_runtime.py        # Windows CUDA wheel DLL 适配
+│   ├── audio_chunks.py        # PyAV、Silero VAD 与原音轨偏移
+│   ├── engines.py             # 推理适配器与硬件探测入口
 │   ├── environment_check.py   # 运行环境检查
-│   ├── hardware.py            # CTranslate2/NVML 硬件探测
+│   ├── torch_hardware.py      # PyTorch 设备和精度探测
 │   ├── media_files.py         # 媒体发现
 │   ├── output_store.py        # TXT/Markdown/SRT 原子输出与路径规划
 │   ├── performance.py         # CPU/内存/NVML 只读性能采样
-│   └── whisper_engine.py      # faster-whisper 适配器
+│   └── qwen_engine.py         # 识别、对齐、取消和有界重试
 ├── presentation/
 │   └── console.py             # 文本/JSONL 进度适配
 ├── protocol/
@@ -89,7 +91,7 @@ apps/
 - infrastructure 可以实现 domain 协议，但 domain 不反向引用实现。
 - application 只编排请求、preset、引擎、媒体和输出，不包含桌面组件或控制台格式。
 - presentation 只适配 CLI 输入与文本/JSONL 进度展示，不复制转录流程。
-- protocol 不依赖桌面框架、faster-whisper 或具体传输，只表达版本化机器契约。
+- protocol 不依赖桌面框架、推理库或具体传输，只表达版本化机器契约。
 - worker 组合 protocol、application、domain 和 infrastructure，stdout 只输出协议，普通日志写 stderr。
 - apps/web 组件只依赖 typed `DesktopBridge`；Tauri adapter 集中封装白名单 command/event 与原生通知，bridge 之外禁止直接导入 `@tauri-apps/*`，组件不直接导入 Python 或任意 shell。
 - apps/desktop 的正式构建只加载本地静态 WebView 资源，CSP 的 `connect-src 'none'` 保持不变；开发态可从固定 loopback Vite 服务加载同一套 React UI。Rust 只开放精确桌面 command，不开放通用 shell 或生产网络权限。
@@ -108,8 +110,8 @@ CLI 或 Desktop IPC 输入
   → TranscriptionService
   → 解析 preset
   → 发现媒体
-  → engines 工厂 → 后端硬件探测器 + Whisper/Qwen 引擎
-  → engine.transcribe
+  → engines 工厂 → PyTorch 硬件探测器 + Qwen 引擎
+  → PyAV 解码 → 可选 VAD → 分窗识别 → 可选逐词对齐
   → domain.postprocess strategy
   → output_store 原子写入
   → ProgressEvent / BatchResult
@@ -117,7 +119,9 @@ CLI 或 Desktop IPC 输入
 
 自动化入口和桌面各自持有独立队列。自动化会话用进程内 Worker 缓存串行调用转录服务，复用有界探测子进程和原子写入。显式输出策略与逐格式清单只在自动化入口启用。MCP 通过 SDK 的 stdio 传输，沿用 Worker 的 Windows 管道读取函数，不接收 Desktop IPC 消息。详见[自动化指南](../automation.md)。
 
-CLI 和 Worker 共用同一 `TranscriptionService`；四个 preset 只改变注册表参数和后处理策略。`domain/presets.py` 是参数事实源，Web preset 选择和任务快照消费由 `tools/codegen/generate_preset_catalog.py` 生成的 TypeScript 投影。`domain/models.py` 是模型身份与能力事实源，`tools/codegen/generate_model_catalog.py` 将其投影到 Web TypeScript 和 Rust Host，并校验 IPC schema 中的模型枚举。当前开发源码提供“模型与参数”工作台，模型选择由本地清单检查，36 项推理参数按模型／preset 隔离保存。`domain/parameters.py` 生成 Web 类型与校验规则、参数默认投影和 IPC v1 参数定义，Host 读取内嵌 schema 校验，Worker 与 domain 共用归一化；显式覆盖才改变校准值。独立硬件优化工作台通过可选 execution 设置选择设备、GPU 编号、精度与 CPU 推理线程；省略字段保持既有自动默认。system.environment 返回 CTranslate2 实际能力，失败时保留原环境结果并给出 hardware_error。Worker 在提交时解析并检查显式选择，任务快照冻结参数、模型与实际 HardwareInfo；缓存只在模型与实际硬件配置一致时复用。`model.load`、`model.unload` 仅作为 Desktop IPC v1 冻结 Worker 兼容命令保留，当前 UI/bridge 不调用，且不再接受硬件偏好。
+CLI 和 Worker 共用 `TranscriptionService`。`domain/presets.py` 为四项预设选择排版和后处理。`domain/parameters.py` 提供 13 项公开参数，`tools/codegen/generate_preset_catalog.py` 同步 Web 参数、默认值和 IPC schema。`domain/models.py` 定义两档识别模型与共享 ForcedAligner，`tools/codegen/generate_model_catalog.py` 生成 Web、Rust 目录并校验 IPC 模型枚举。
+
+模型和预设分别保存覆盖值。Host 用内嵌 schema 校验请求，Worker 与 domain 共用归一化规则。硬件页通过可选 `execution` 设置指定设备、GPU 编号、精度与 CPU 线程。`system.environment` 返回 PyTorch 实测能力，失败时保留环境结果并给出 `hardware_error`。Worker 在提交时冻结参数、模型和 `HardwareInfo`。模型与实际硬件配置一致时可复用缓存。`model.load`、`model.unload` 作为 Desktop IPC v1 兼容命令保留，当前桌面不直接调用。
 
 Worker 流程为：
 
@@ -135,12 +139,12 @@ Web 工作台的事件归并位于 `apps/web/src/state/workspaceEvents.ts`，任
 ## 运行与发布边界
 
 - 输出规划先检查整个批次与活跃任务的预留目标，再加载模型或写文件。`overwrite` 仅覆盖磁盘旧结果；批内／排队／运行中目标占用使用现有 `TASK_CONFLICT` 拒绝，不能经覆盖确认绕过。`fail` 保留旧文件确认，`auto_rename` 同时避开磁盘与预留，`skip` 记录跳过媒体且不计入新输出；任务终态释放预留。所有格式与副本共用归一化路径规则。
-- 解码诊断可用性读取模型注册表生成的后端能力。Qwen 的 v1 质量对象可保留真实语言／术语信息，数字占位不参与诊断统计或温度展示；旧 Qwen 历史同样处理。Whisper 实际评估的零值与没有诊断对象的记录保持不同语义。schema 的必需数字、额外字段限制和 IPC v1 均不变。
+- IPC v1 保留检测语言和术语核查。Qwen 不提供的解码指标使用必需数字占位，展示和统计不将其视为诊断结果。新任务仅支持 `stable_primary`。旧任务保留其原始模型标识，详见[迁移指南](../migration/legacy_entrypoints.md)。
 - 普通 GitHub CI 编排现有无模型检查，真实 Windows 11／GPU／冻结 Worker／正式 EXE 验收单独执行，入口见 [持续集成说明](../development/continuous_integration.md)。
-- 默认桌面入口：安装版使用 Windows 快捷方式；完整便携版直接运行 `dist/WhisperSubtitle/WhisperSubtitle.exe`。Cargo `target/release/whisper-subtitle-desktop.exe` 仅是开发产物，VBS 启动层已退役。
-- 便携模式：成品根目录提供 `WhisperSubtitle.exe`、`WhisperSubtitle-CLI.exe` 与使用说明，Worker、CUDA 运行时、直接模型快照和发布元数据统一位于 `_internal/`。
-- 安装模式：console script 为 `whisper-subtitle`，资源通过 `importlib.resources` 读取。
-- CUDA：CTranslate2 判断能力，NVML 提供元数据，`nvidia-cublas-cu12` 提供 Windows 原生运行时。
+- 默认桌面入口：安装版使用 Windows 快捷方式；完整便携版直接运行 `dist/Whisper/Whisper.exe`。Cargo `target/release/whisper-desktop.exe` 仅是开发产物，VBS 启动层已退役。
+- 便携模式：成品根目录提供 `Whisper.exe`、`Whisper-CLI.exe` 与使用说明，Worker、CUDA 运行时、直接模型快照和发布元数据统一位于 `_internal/`。
+- 安装模式：console script 为 `whisper`，旧命令 `whisper-subtitle` 保留兼容，资源通过 `importlib.resources` 读取。
+- PyTorch 负责推理设备和精度选择，Windows 便携版使用 CUDA wheel 的运行库。NVML 用于监控。
 - `contracts/desktop_ipc/v1/desktop_ipc.schema.json` 是桌面 IPC v1 的跨语言事实来源；Python 枚举、Worker 消息与 schema 由契约测试保持一致。
 - 当前 CLI `type: progress` JSONL 是保留的机器输出通道，不属于 desktop IPC v1；PyQt5 消费者已在批次 7 退役。
 - `python -m whisper_subtitle worker` 是无 GUI 常驻入口；它不打开端口、浏览器或 localhost 服务。
@@ -149,9 +153,7 @@ Web 工作台的事件归并位于 `apps/web/src/state/workspaceEvents.ts`，任
 - WebView 使用带版本号的 localStorage 保存设置和最多 100 条任务；这是本机桌面状态，不是浏览器 WebUI 后端或服务端数据库。
 - Rust `read_output_preview` 只允许规范化后的 `.txt`/`.md`/`.srt` 文件并限制为前 128 KiB，不暴露通用文件读取。
 - Playwright 可以在测试期间临时使用 `127.0.0.1` 提供静态构建产物；该测试基础设施不进入 production runtime。
-- 开发态 Host 可使用显式 Python 或工程 `whisper_env`；发布态 Host 优先从应用目录解析 `_internal/worker/whisper-subtitle-worker.exe`，并向 Worker 注入应用根目录与 `_internal/models` 路径；旧的根级 `worker/models` 仅保留运行时兼容解析。
+- 开发态 Host 可使用显式 Python 或工程 `whisper_env`；发布态 Host 优先从应用目录解析 `_internal/worker/whisper-worker.exe`，并向 Worker 注入应用根目录与 `_internal/models` 路径；旧的根级 `worker/models` 仅保留运行时兼容解析。
 - 可选正式安装介质为 NSIS current-user setup 与相邻 `_internal/` 的两部分离线布局；模型位于 `_internal/models/`，微软签名的 WebView2 Evergreen 离线安装器位于 `_internal/distribution/` 并由受控 NSIS 钩子执行，打包和安装均不下载前置依赖。
 - 完整便携目录包含桌面 EXE、Worker、CUDA 用户态依赖、模型和 distribution 元数据；目标运行时不需要 Python、Node.js 或 Rust。
-- 最终便携目录位于 `dist/WhisperSubtitle/`；`dist/WhisperSubtitle.zip` 按需生成，发布中间态在成功交付后删除；清单与 CycloneDX Python SBOM 位于应用 `_internal/`，外层 `WhisperSubtitle.sha256` 校验关键产物。当前产物未签名；自动更新未启用。
-
-硬件设置保存在新 executionOptions 中，旧硬件偏好不恢复；Web 与 Host 的 option_validation.rs 从 IPC ExecutionSettings 读取边界，Python domain/execution.py 保持对应校验。模型／参数页与硬件页复用任务／性能工作台的面板和连续分段卡，模型卡等宽等高。2026-09-23 最新完整 dist 已同步重建正式前端、Host 和冻结 Worker，并完成清单、ZIP、协议握手与真实 EXE 生命周期验证。
+- 最终便携目录位于 `dist/Whisper/`；`dist/Whisper.zip` 按需生成，发布中间态在成功交付后删除；清单与 CycloneDX Python SBOM 位于应用 `_internal/`，外层 `Whisper.sha256` 校验关键产物。当前产物未签名；自动更新未启用。

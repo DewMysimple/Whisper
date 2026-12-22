@@ -27,7 +27,7 @@ from whisper_subtitle.protocol import parse_protocol_line
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MODELS = ("large-v3-turbo", "qwen3-asr-0.6b", "qwen3-asr-1.7b")
+MODELS = ("qwen3-asr-1.7b", "qwen3-asr-0.6b")
 WINDOWS = os.name == "nt"
 
 
@@ -97,6 +97,25 @@ def request_metrics(send, receive, request_id: str, deadline: float) -> dict:
             if data.get("method") != "system.metrics" or not isinstance(data.get("result"), dict):
                 raise RuntimeError("Invalid system.metrics completion")
             return data["result"]
+
+
+def remaining_descendants(children, deadline: float, errors: list[str]) -> list[psutil.Process]:
+    """Allow console helpers to exit within the existing shutdown budget."""
+    pending = list(children)
+    while pending:
+        active = []
+        for child in pending:
+            try:
+                if child.is_running():
+                    active.append(child)
+            except Exception as exc:
+                errors.append(f"Descendant {child.pid} inspection failed: {exc}")
+        pending = active
+        remaining = deadline - time.monotonic()
+        if not pending or remaining <= 0:
+            break
+        time.sleep(min(0.05, remaining))
+    return pending
 
 
 def run_case(args, model: str, exit_method: str) -> dict:
@@ -199,6 +218,7 @@ def run_case(args, model: str, exit_method: str) -> dict:
     report = {"model": model, "exit_method": exit_method, "worker_pid": process.pid,
               "metrics_samples": metrics_samples, "metrics_received_count": 0}
     shutdown_cpu_baseline: float | None = None
+    shutdown_deadline = 0.0
     try:
         deadline = time.monotonic() + args.task_timeout
         if receive(deadline).get("event") != "worker.ready":
@@ -215,7 +235,7 @@ def run_case(args, model: str, exit_method: str) -> dict:
             "output": {
                 "mode": "custom", "root_directory": str(output),
                 "txt": {"enabled": True}, "markdown": {"enabled": False},
-                "srt": {"enabled": model != "large-v3-turbo"},
+                "srt": {"enabled": True},
                 "subtitle": asdict(SubtitleOptions()),
                 "preserve_source_txt": False, "conflict_policy": "overwrite",
             },
@@ -246,6 +266,7 @@ def run_case(args, model: str, exit_method: str) -> dict:
         cpu = worker.cpu_times()
         shutdown_cpu_baseline = cpu.user + cpu.system
         shutdown_started = time.monotonic()
+        shutdown_deadline = shutdown_started + args.shutdown_timeout
         if exit_method == "command":
             send("stop", "worker.shutdown", {})
         else:
@@ -278,13 +299,7 @@ def run_case(args, model: str, exit_method: str) -> dict:
         sampler.join(timeout=2)
         stdout_reader.join(timeout=2)
         stderr_reader.join(timeout=2)
-        survivors = []
-        for child in descendants.values():
-            try:
-                if child.is_running():
-                    survivors.append(child)
-            except Exception as exc:
-                errors.append(f"Descendant {child.pid} inspection failed: {exc}")
+        survivors = remaining_descendants(descendants.values(), shutdown_deadline, errors)
         report["observed_descendant_pids"] = sorted(descendants)
         report["remaining_descendant_pids"] = [child.pid for child in survivors]
         if survivors:

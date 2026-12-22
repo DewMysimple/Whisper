@@ -10,7 +10,7 @@ function task(inputs: InputSource[], sourceCount: number): TaskSnapshot {
     title: '测试任务',
     sourceCount,
     presetId: 'cn2',
-    modelId: 'large-v3-turbo',
+    modelId: 'qwen3-asr-1.7b',
     isCustom: false,
     status: 'running',
     progress: 35,
@@ -19,7 +19,7 @@ function task(inputs: InputSource[], sourceCount: number): TaskSnapshot {
     createdAt: '2026-07-24T10:00:00.000Z',
     draft: {
       inputs,
-      modelId: 'large-v3-turbo',
+      modelId: 'qwen3-asr-1.7b',
       basePresetId: 'cn2',
       overrides: {},
       effectiveParameters: { ...getPreset('cn2').parameters },

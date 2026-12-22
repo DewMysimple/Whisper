@@ -1,11 +1,5 @@
-import {
-  DEFAULT_MODEL_ID,
-  type ModelId,
-  type PresetDefinition,
-  type TranscriptionTask,
-} from '../contracts/desktop';
-import { GENERATED_MODEL_PROFILES, GENERATED_PRESET_PARAMETERS } from './presetCatalog.generated';
-import { isQwenModel } from './models';
+import { DEFAULT_MODEL_ID, type ModelId, type PresetDefinition } from '../contracts/desktop';
+import { GENERATED_PRESET_PARAMETERS } from './presetCatalog.generated';
 
 type PresetPresentation = Omit<PresetDefinition, 'parameters'>;
 
@@ -52,17 +46,7 @@ export function getPreset(
   return { ...preset, parameters: { ...GENERATED_PRESET_PARAMETERS[id][modelId] } };
 }
 
-export function modelProfileSummary(modelId: ModelId): string {
-  if (isQwenModel(modelId)) return 'Qwen3 原声转录 · 自动语言识别 · SRT 逐词对齐';
-  const maximum = GENERATED_MODEL_PROFILES[modelId].temperatureFallbackMax;
-  if (maximum !== null) {
-    return modelId === 'large-v3'
-      ? `Large-V3 质量优先 · 完整温度回退 0–${maximum.toFixed(1)}`
-      : `Large-V3-Turbo 稳定优先 · 温度回退上限 ${maximum.toFixed(1)}`;
-  }
-  return '旧版模型兼容参数';
-}
-
-export function transcriptionTaskLabel(task: TranscriptionTask | undefined): string {
+export function historicalTaskLabel(parameters: object | undefined): string {
+  const task = parameters && 'task' in parameters ? parameters.task : undefined;
   return task === 'translate' ? '翻译为英语' : '原声转录';
 }

@@ -69,6 +69,9 @@ _WHITESPACE = re.compile(r"\s+")
 _ASCII_FRAGMENT = re.compile(r"[A-Za-z0-9'\u2019.,!?;:\-]+")
 _SOFT_CUE_END = frozenset(",\uff0c;\uff1b:\uff1a")
 _STRONG_CUE_END = frozenset(".\u3002!\uff01?\uff1f")
+_UNSPACED_BOUNDARY = re.compile(
+    r"[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff65\U00020000-\U000323af]"
+)
 
 
 def _normalize_text(value: object) -> str:
@@ -86,7 +89,7 @@ def _is_ascii_fragment(text: str) -> bool:
 
 
 def _extract_segment_units(segments: Iterable[object]) -> list[list[_TimedUnit]]:
-    """Extract real faster-whisper word boundaries and join English subword pieces."""
+    """Extract measured word boundaries and join English subword pieces."""
     segment_units: list[list[_TimedUnit]] = []
     for segment in segments:
         words = _word_value(segment, "words")
@@ -256,20 +259,45 @@ def build_word_timed_subtitle_cues(
     ]
     cues = _remove_repeated_word_cues(cues, strategy_id)
 
-    # Preserve the next cue's real start. If a model boundary overlaps, shorten
-    # the previous cue instead of delaying the next spoken word on screen.
-    desired_gap = resolved.cue_gap_ms / 1000
-    adjusted: list[SubtitleCue] = []
+    return _fit_word_cues(cues, resolved)
+
+
+def _fit_word_cues(cues: list[SubtitleCue], options: SubtitleOptions) -> list[SubtitleCue]:
+    """Coalesce flashes and resolve collisions at the precision used by SRT."""
+    fitted: list[SubtitleCue] = []
+    gap = options.cue_gap_ms
+    minimum = options.min_cue_duration_ms
     for cue in cues:
-        if adjusted and adjusted[-1].end + desired_gap > cue.start:
-            previous = adjusted[-1]
-            adjusted[-1] = SubtitleCue(
-                previous.start,
-                max(previous.start + 0.001, cue.start - desired_gap),
-                previous.lines,
-            )
-        adjusted.append(cue)
-    return adjusted
+        if not cue.lines:
+            continue
+        start = round(cue.start * 1000)
+        end = max(start + 1, round(cue.end * 1000))
+        if fitted:
+            previous = fitted[-1]
+            left = round(previous.start * 1000)
+            right = round(previous.end * 1000)
+            stop = max(end, right)
+            if (start - right <= gap and stop - left <= options.max_cue_duration_ms
+                    and min(right - left, end - start, start - left) < minimum):
+                # Reflow only if the combined phrase fits the original line limits.
+                first, second = previous.lines, cue.lines
+                # Adjacent windows lack explicit whitespace. Keep word boundaries
+                # for accented Latin, Cyrillic and Hangul as well as ASCII words.
+                edge = first[-1][-1] + second[0][0]
+                space = "" if _UNSPACED_BOUNDARY.search(edge) or edge[0] in "-'’" else " "
+                joined = first[-1] + space + second[0]
+                lines = first[:-1] + tuple(_split_text(joined, options.max_characters_per_line)) + second[1:]
+                if len(lines) <= options.max_lines_per_cue:
+                    fitted[-1] = SubtitleCue(previous.start, stop / 1000, lines)
+                    continue
+            if right + gap > start:
+                # Sacrifice optional spacing before cutting a short cue to 1 ms.
+                boundary = max(left + 1, min(right, start, max(left + minimum, start - gap)))
+                fitted[-1] = SubtitleCue(previous.start, boundary / 1000, previous.lines)
+                start = max(start, boundary)
+                end = max(end, start + 1)
+        fitted.append(SubtitleCue(start / 1000, end / 1000, cue.lines))
+    return fitted
 
 
 def _postprocess_timed_sentences(

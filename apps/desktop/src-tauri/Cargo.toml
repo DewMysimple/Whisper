@@ -1,12 +1,12 @@
 [package]
-name = "whisper-subtitle-desktop"
+name = "whisper-desktop"
 version = "0.1.0"
-description = "WhisperSubtitle WebView desktop host"
-authors = ["WhisperSubtitle contributors"]
+description = "Whisper WebView desktop host"
+authors = ["Whisper contributors"]
 edition = "2024"
 
 [lib]
-name = "whisper_subtitle_desktop_lib"
+name = "whisper_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

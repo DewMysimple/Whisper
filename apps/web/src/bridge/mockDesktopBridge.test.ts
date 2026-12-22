@@ -15,7 +15,7 @@ describe('MockDesktopBridge', () => {
     bridge.subscribe((event) => events.push(event));
     const draft: TranscriptionDraft = {
       inputs: await bridge.selectFiles(),
-      modelId: 'large-v3-turbo',
+      modelId: 'qwen3-asr-1.7b',
       basePresetId: 'cn',
       profileMode: 'transcript',
       overrides: {},
@@ -84,7 +84,7 @@ describe('MockDesktopBridge', () => {
     const preset = getPreset('cn');
     const draft: TranscriptionDraft = {
       inputs,
-      modelId: 'large-v3-turbo',
+      modelId: 'qwen3-asr-1.7b',
       basePresetId: 'cn',
       profileMode: 'transcript',
       overrides: {},

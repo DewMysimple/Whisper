@@ -194,14 +194,10 @@ fn validate_event(message: &Map<String, Value>) -> Result<(), ProtocolError> {
                 "task.queued data",
             )?;
             if data.contains_key("model_id") {
-                require_nonempty_string(data, "model_id")?;
+                require_allowed_string(data, "model_id", crate::worker_host::SUPPORTED_MODEL_IDS)?;
             }
             if data.contains_key("recognition_strategy") {
-                require_allowed_string(
-                    data,
-                    "recognition_strategy",
-                    &["stable_primary", "mixed_zh_en", "zh_detail_review"],
-                )?;
+                require_allowed_string(data, "recognition_strategy", &["stable_primary"])?;
             }
             require_nonnegative_integer(data, "position")?;
             require_positive_integer(data, "input_count")?;
@@ -628,6 +624,25 @@ mod tests {
     }
 
     #[test]
+    fn queued_tasks_require_registered_models_when_specified() {
+        let mut queued = json!({
+            "schema_version": 1,
+            "type": "event",
+            "event": "task.queued",
+            "request_id": "request-1",
+            "task_id": "task-1",
+            "data": {"position": 0, "input_count": 1, "effective_parameters": {}}
+        });
+        assert!(validate_worker_message(&queued).is_ok());
+        for model in crate::worker_host::SUPPORTED_MODEL_IDS {
+            queued["data"]["model_id"] = json!(model);
+            assert!(validate_worker_message(&queued).is_ok());
+        }
+        queued["data"]["model_id"] = json!("large-v3-turbo");
+        assert!(validate_worker_message(&queued).is_err());
+    }
+
+    #[test]
     fn accepts_a_valid_task_progress_event() {
         let quality_diagnostics = json!({
             "detected_language": "zh",
@@ -636,37 +651,7 @@ mod tests {
             "fallback_segment_count": 1,
             "max_temperature": 0.4,
             "low_confidence_count": 1,
-            "recognition_strategy": "mixed_zh_en",
-            "secondary_pass_count": 1,
-            "replaced_region_count": 1,
-            "review_region_count": 0,
-            "rejected_region_count": 0,
-            "detail_candidates": [{
-                "start": 35.0,
-                "end": 40.0,
-                "chinese_probability": 0.94,
-                "primary_text": "拟太环境",
-                "candidate_text": "拟态环境",
-                "decision": "replaced",
-                "reason": "hotword_recovered",
-                "primary_word_probability": 0.62,
-                "candidate_word_probability": 0.91,
-                "primary_log_probability": -0.85,
-                "candidate_log_probability": -0.62,
-                "recovered_hotwords": ["拟态"]
-            }],
-            "language_regions": [{
-                "start": 25.0,
-                "end": 31.5,
-                "top_language": "en",
-                "top_probability": 0.91,
-                "english_probability": 0.91,
-                "chinese_probability": 0.04,
-                "primary_text": "第一遍文本",
-                "candidate_text": "This is an English candidate.",
-                "decision": "replaced",
-                "reason": null
-            }],
+            "recognition_strategy": "stable_primary",
             "hotword_audit": {
                 "term_count": 2,
                 "matched_count": 1,
@@ -751,6 +736,9 @@ mod tests {
         let mut nullable_metric = value.clone();
         nullable_metric["data"]["quality_diagnostics"]["max_temperature"] = json!(null);
         assert!(validate_worker_message(&nullable_metric).is_err());
+        let mut retired = value.clone();
+        retired["data"]["quality_diagnostics"]["language_regions"] = json!([]);
+        assert!(validate_worker_message(&retired).is_err());
         let mut extra_field = value.clone();
         extra_field["data"]["quality_diagnostics"]["supported"] = json!(false);
         assert!(validate_worker_message(&extra_field).is_err());

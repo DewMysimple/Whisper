@@ -16,30 +16,19 @@ from ..domain.contracts import (
     TranscriptionRequest,
     TranscriptionResult,
 )
-from .recognition_passes import (
-    run_chinese_detail_second_pass,
-    run_mixed_second_pass,
-)
-
-from ..domain.mixed_language import hotword_audit
-from ..domain.models import (
-    DEFAULT_MODEL_ID,
-    DECODING_DIAGNOSTIC_MODEL_IDS,
-    SECONDARY_RECOGNITION_MODEL_IDS,
-)
+from ..domain.models import DEFAULT_MODEL_ID
+from ..domain.quality import hotword_audit
 from ..domain.postprocess import (
     apply_strategy,
     merge_chinese_segments_to_sentences,
     merge_english_segments_to_sentences,
 )
 from ..domain.presets import derive_preset, resolve_preset
-from ..domain.backend_parameters import is_qwen_model
 from ..domain.quality import build_recognition_quality_diagnostics
 from ..domain.transcription import TranscriptionEngine, CancellableTranscriptionEngine, TranscriptionCancelled
 from ..domain.subtitles import build_srt_document
 from ..domain.transcript_layout import build_transcript_document
 from ..domain.execution import HardwareInfo
-from ..infrastructure.hardware import HardwareDetector
 from ..infrastructure.engines import hardware_detector as backend_hardware_detector, load_engine
 from ..infrastructure.media_files import MediaDiscoveryError, discover_media_files
 from ..infrastructure.output_store import (
@@ -50,10 +39,7 @@ from ..infrastructure.output_store import (
     write_desktop_outputs,
     write_primary_outputs,
 )
-from ..infrastructure.whisper_engine import (
-    FasterWhisperEngine,
-    ModelLocation,
-)
+from ..paths import ModelLocation
 
 
 ProgressReporter = Callable[[ProgressEvent], None]
@@ -88,8 +74,8 @@ class TranscriptionService:
         self._output_writer = output_writer
         self._progress = progress or _ignore_progress
         self._configure_runtime = runtime_configurer or configure_runtime
-        self._detect_hardware = hardware_detector or HardwareDetector().detect
-        self._load_engine = engine_loader or FasterWhisperEngine.load
+        self._detect_hardware = hardware_detector
+        self._load_engine = engine_loader
         self._cancelled = cancelled or _not_cancelled
         self._timing = timing
 
@@ -130,40 +116,16 @@ class TranscriptionService:
 
     def _create_default_engine(self, preset_id: str, model_id: str = DEFAULT_MODEL_ID) -> TranscriptionEngine:
         location = self._configure_runtime()
-        if model_id != DEFAULT_MODEL_ID:
-            hardware = backend_hardware_detector(model_id).resolve({})
-            self._emit("model_loading", f"正在加载本地模型 {model_id} ({hardware.device}/{hardware.compute_type})", preset_id=preset_id)
-            engine = load_engine(hardware, location, model_id)
-            self._emit("model_loaded", "模型加载完成", preset_id=preset_id)
-            return engine
-        hardware = self._detect_hardware()
-        if hardware.cuda_available:
-            hardware_message = "\n".join(
-                (
-                    f"🖥️  检测到 GPU: {hardware.gpu_name}",
-                    f"🔧 CUDA 版本: {hardware.cuda_version}",
-                    "⚡ 使用 float16 半精度加速",
-                )
-            )
-        else:
-            hardware_message = "⚠️ 警告: CUDA 不可用，将回退到 CPU 运行 (速度极慢)"
+        hardware = (self._detect_hardware() if self._detect_hardware
+                    else backend_hardware_detector(model_id).resolve({}))
         self._emit(
             "hardware_detected",
-            hardware_message,
+            f"推理设备: {hardware.gpu_name or hardware.device} ({hardware.compute_type})",
             preset_id=preset_id,
         )
-        self._emit(
-            "model_loading",
-            "\n".join(
-                (
-                    "\n📦 正在加载 Whisper Large-V3-Turbo 模型...",
-                    f"   模型路径: {location.hub}",
-                    "   模型已内置在工程目录中，无需联网下载\n",
-                )
-            ),
-            preset_id=preset_id,
-        )
-        engine = self._load_engine(hardware, location)
+        self._emit("model_loading", f"正在加载本地模型 {model_id}", preset_id=preset_id)
+        engine = (self._load_engine(hardware, location) if self._load_engine
+                  else load_engine(hardware, location, model_id))
         self._emit("model_loaded", "✅ 模型加载完成\n", preset_id=preset_id)
         return engine
 
@@ -202,21 +164,12 @@ class TranscriptionService:
         prepare_output_plan(output_plan)
         self._check_cancelled()
         params = preset.transcription_options()
-        mixed_recognition = request.recognition_strategy == "mixed_zh_en"
-        detail_recognition = request.recognition_strategy == "zh_detail_review"
         if output_plan.primary_srt is not None:
             # SRT timing needs the model's real word boundaries. Canonical
             # TXT/Markdown presets keep their established parameter values.
             params["word_timestamps"] = True
-        if mixed_recognition:
-            # Trusted word boundaries allow the local English result to replace
-            # only the overlapping words instead of dropping an entire mixed
-            # Whisper segment. Stable-primary tasks keep their existing cost.
-            params["word_timestamps"] = True
         media_started_at = time.monotonic()
         first_segment_seconds = None
-        if mixed_recognition and model_id not in SECONDARY_RECOGNITION_MODEL_IDS:
-            raise ValueError("mixed_zh_en requires a Large V3 or Large V3 Turbo model")
         if isinstance(engine, CancellableTranscriptionEngine):
             segments, info = engine.transcribe_cancellable(str(media_path), cancelled=self._cancelled, **params)
         else:
@@ -266,12 +219,6 @@ class TranscriptionService:
                 and isinstance(segment_end, (int, float))
             ):
                 percent = max(0.0, min(100.0, segment_end / media_duration * 100))
-                if mixed_recognition:
-                    visible_percent = percent * 0.75
-                elif detail_recognition:
-                    visible_percent = percent * 0.65
-                else:
-                    visible_percent = percent
                 now = time.monotonic()
                 if (
                     percent >= 100
@@ -287,92 +234,33 @@ class TranscriptionService:
                         total=total,
                         preset_id=preset.id,
                         input_path=media_path,
-                        media_progress_percent=visible_percent,
+                        media_progress_percent=percent,
                         media_elapsed_seconds=now - media_started_at,
                         media_status="running",
                     )
                     last_progress_emit = now
                     last_progress_percent = percent
-        quality_source_segments = list(segment_list)
-        language_regions: list[dict[str, Any]] = []
-        detail_candidates: list[dict[str, Any]] = []
-        if mixed_recognition:
-            segment_list, language_regions, secondary_pass_count = self._run_mixed_second_pass(
-                media_path,
-                engine,
-                segment_list,
-                params,
-                model_id=model_id,
-                current=current,
-                total=total,
-                preset_id=preset.id,
-                media_started_at=media_started_at,
-            )
-        elif detail_recognition:
-            segment_list, detail_candidates, secondary_pass_count = (
-                self._run_chinese_detail_second_pass(
-                    media_path,
-                    engine,
-                    segment_list,
-                    params,
-                    current=current,
-                    total=total,
-                    preset_id=preset.id,
-                    media_started_at=media_started_at,
-                )
-            )
         postprocess_started_at = time.monotonic()
         quality_diagnostics = dict(
             build_recognition_quality_diagnostics(
-                quality_source_segments, info, params, model_id=model_id
+                segment_list, info
             )
         )
-        if mixed_recognition:
-            quality_diagnostics["recognition_strategy"] = "mixed_zh_en"
-            quality_diagnostics["language_regions"] = language_regions
-            quality_diagnostics["secondary_pass_count"] = secondary_pass_count
-            quality_diagnostics["replaced_region_count"] = sum(
-                region["decision"] == "replaced" for region in language_regions
-            )
-            quality_diagnostics["review_region_count"] = sum(
-                region["decision"] in {"review", "rejected"}
-                for region in language_regions
-            )
-        elif detail_recognition:
-            quality_diagnostics["recognition_strategy"] = "zh_detail_review"
-            quality_diagnostics["detail_candidates"] = detail_candidates
-            quality_diagnostics["secondary_pass_count"] = secondary_pass_count
-            quality_diagnostics["replaced_region_count"] = sum(
-                item["decision"] == "replaced" for item in detail_candidates
-            )
-            quality_diagnostics["review_region_count"] = sum(
-                item["decision"] == "review" for item in detail_candidates
-            )
-            quality_diagnostics["rejected_region_count"] = sum(
-                item["decision"] == "rejected" for item in detail_candidates
-            )
         term_audit = hotword_audit(
             params.get("hotwords"),
             " ".join(str(getattr(segment, "text", "")) for segment in segment_list),
         )
         if term_audit is not None:
             quality_diagnostics["hotword_audit"] = term_audit
-        quality_message = (
-            f"需复核 {quality_diagnostics['low_confidence_count']} 段；"
-            f"温度回退 {quality_diagnostics['fallback_segment_count']} 段"
-            if model_id in DECODING_DIAGNOSTIC_MODEL_IDS
-            else "当前模型未提供这些解码质量指标"
-        )
         self._emit(
             "segments_collected",
-            f"🧩 原始片段数: {len(segment_list)}；{quality_message}",
+            f"🧩 原始片段数: {len(segment_list)}；当前模型未提供这些解码质量指标",
             current=current,
             total=total,
             preset_id=preset.id,
             input_path=media_path,
             quality_diagnostics=quality_diagnostics,
         )
-        sentences = self._merge_segments(preset, segment_list)
         has_text_output = any(
             path is not None
             for path in (
@@ -383,6 +271,10 @@ class TranscriptionService:
                 output_plan.desktop_txt,
                 output_plan.desktop_md,
             )
+        )
+        sentences = (
+            self._merge_segments(preset, segment_list)
+            if not has_text_output or output_plan.primary_srt is not None else []
         )
         if has_text_output:
             transcript = build_transcript_document(
@@ -501,56 +393,6 @@ class TranscriptionService:
             })
         return TranscriptionResult(request, True, output_plan.result_path)
 
-    def _run_mixed_second_pass(
-        self,
-        media_path: Path,
-        engine: TranscriptionEngine,
-        primary_segments: list[object],
-        params: Mapping[str, Any],
-        *,
-        model_id: str,
-        current: int,
-        total: int,
-        preset_id: str,
-        media_started_at: float,
-    ) -> tuple[list[object], list[dict[str, Any]], int]:
-        return run_mixed_second_pass(
-            self,
-            media_path,
-            engine,
-            primary_segments,
-            params,
-            model_id=model_id,
-            current=current,
-            total=total,
-            preset_id=preset_id,
-            media_started_at=media_started_at,
-        )
-
-    def _run_chinese_detail_second_pass(
-        self,
-        media_path: Path,
-        engine: TranscriptionEngine,
-        primary_segments: list[object],
-        params: Mapping[str, Any],
-        *,
-        current: int,
-        total: int,
-        preset_id: str,
-        media_started_at: float,
-    ) -> tuple[list[object], list[dict[str, Any]], int]:
-        return run_chinese_detail_second_pass(
-            self,
-            media_path,
-            engine,
-            primary_segments,
-            params,
-            current=current,
-            total=total,
-            preset_id=preset_id,
-            media_started_at=media_started_at,
-        )
-
     @staticmethod
     def _merge_segments(preset: Preset, segments):
         if preset.format_language == "zh":
@@ -565,9 +407,7 @@ class TranscriptionService:
         model_id: str = DEFAULT_MODEL_ID,
     ) -> BatchResult:
         """Run discovery, model setup and every file in a resilient batch."""
-        preset = resolve_preset(request.preset_id)
-        if is_qwen_model(model_id):
-            preset = derive_preset(preset.id, {}, model_id=model_id)
+        preset = derive_preset(resolve_preset(request.preset_id).id, {}, model_id=model_id)
         try:
             media_files = discover_media_files(request.input_path)
         except MediaDiscoveryError as exc:

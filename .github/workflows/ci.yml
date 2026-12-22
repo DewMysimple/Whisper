@@ -57,7 +57,7 @@ jobs:
           corepack pnpm check 2>&1 | Tee-Object build/ci/web-check.log
           exit $LASTEXITCODE
       - name: Install the configured Edge browser
-        run: corepack pnpm --filter @whisper-subtitle/web exec playwright install msedge
+        run: corepack pnpm --filter @whisper/web exec playwright install msedge
       - name: Build Web and run browser E2E
         run: |
           corepack pnpm e2e 2>&1 | Tee-Object build/ci/browser-e2e.log
@@ -111,7 +111,7 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - name: Prepare the repository Rust formatter for catalog tests
         run: rustup show
-      - name: Install the base development environment (no Qwen extra)
+      - name: Install the Qwen development environment without model weights
         run: |
           python -m pip install --upgrade pip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

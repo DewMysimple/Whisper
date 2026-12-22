@@ -209,7 +209,7 @@ def main():
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--model-dir", type=Path, required=True)
     parser.add_argument("--worker-executable", type=Path)
-    parser.add_argument("--models", nargs="+", choices=SUPPORTED_MODEL_IDS, default=["large-v3-turbo", "qwen3-asr-0.6b", "qwen3-asr-1.7b"])
+    parser.add_argument("--models", nargs="+", choices=SUPPORTED_MODEL_IDS, default=["qwen3-asr-1.7b", "qwen3-asr-0.6b"])
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--timeout", type=float, default=1800)
     args = parser.parse_args()
@@ -219,7 +219,7 @@ def main():
     args.output_dir = args.output_dir.resolve()
     args.output_dir.mkdir(parents=True, exist_ok=False)
     packages = {}
-    for package in ("faster-whisper", "ctranslate2", "torch", "transformers", "av"):
+    for package in ("silero-vad", "onnxruntime", "torch", "transformers", "av"):
         try:
             packages[package] = version(package)
         except PackageNotFoundError:

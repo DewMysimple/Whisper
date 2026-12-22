@@ -124,17 +124,7 @@ def test_batch_result_counts_outcomes_and_produces_exit_code():
     assert BatchResult().exit_code == 0
 
 
-def test_mixed_recognition_is_limited_to_chinese_presets(tmp_path):
-    request = TranscriptionRequest(
-        tmp_path / "mixed.wav",
-        "cn2",
-        recognition_strategy="mixed_zh_en",
-    )
-    assert request.recognition_strategy == "mixed_zh_en"
-
-    with pytest.raises(ValueError, match="only supported by cn and cn2"):
-        TranscriptionRequest(
-            tmp_path / "mixed.wav",
-            "en_v2",
-            recognition_strategy="mixed_zh_en",
-        )
+@pytest.mark.parametrize("strategy", ["mixed_zh_en", "zh_detail_review"])
+def test_retired_recognition_modes_are_never_silently_substituted(tmp_path, strategy):
+    with pytest.raises(ValueError, match="recognition_strategy"):
+        TranscriptionRequest(tmp_path / "mixed.wav", "cn2", recognition_strategy=strategy)

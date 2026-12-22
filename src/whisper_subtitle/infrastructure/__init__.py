@@ -1,4 +1,4 @@
-"""Filesystem and runtime adapters used by WhisperSubtitle."""
+"""Filesystem and runtime adapters used by Whisper."""
 
 from .media_files import (
     SUPPORTED_MEDIA_EXTENSIONS,
@@ -7,7 +7,6 @@ from .media_files import (
     is_supported_media_file,
 )
 from ..domain.execution import HardwareInfo
-from .hardware import HardwareDetector
 from .environment_check import REQUIRED_MODULES, check_environment
 from .output_store import (
     OutputPlan,
@@ -19,22 +18,17 @@ from .output_store import (
     write_desktop_outputs,
     write_primary_outputs,
 )
-from .whisper_engine import (
-    DEFAULT_MODEL_NAME,
-    FasterWhisperEngine,
-    ModelLocation,
-    resolve_model_location,
-)
+from ..paths import ModelLocation
+from .engines import hardware_detector, load_engine
 
 __all__ = [
     "SUPPORTED_MEDIA_EXTENSIONS",
     "MediaDiscoveryError",
-    "HardwareDetector",
+    "hardware_detector",
     "HardwareInfo",
     "REQUIRED_MODULES",
     "OutputPlan",
-    "DEFAULT_MODEL_NAME",
-    "FasterWhisperEngine",
+    "load_engine",
     "ModelLocation",
     "atomic_write_text",
     "build_output_plan",
@@ -44,7 +38,6 @@ __all__ = [
     "is_supported_media_file",
     "prepare_forced_output_directory",
     "prepare_output_plan",
-    "resolve_model_location",
     "write_desktop_outputs",
     "write_primary_outputs",
 ]

@@ -26,7 +26,7 @@ def run(command, *, cwd, env=None):
 def test_wheel_install_supports_module_console_resource_and_check(tmp_path):
     prefix = tmp_path / "installed-prefix"
     python = Path(sys.executable)
-    console = prefix / "Scripts" / "whisper-subtitle.exe"
+    console = prefix / "Scripts" / "whisper.exe"
     installed = run(
         [
             str(python),
@@ -49,10 +49,8 @@ def test_wheel_install_supports_module_console_resource_and_check(tmp_path):
     # `check` inspects model layout only; this test never runs inference. Keep
     # its structural fixture isolated from the maintainer's real model weights.
     model_root = tmp_path / "offline-models"
-    model = model_root / "large-v3-turbo"
-    model.mkdir(parents=True)
-    (model / "config.json").write_text("{}", encoding="utf-8")
-    (model / "model.bin").write_bytes(b"structural fixture, not inference weights")
+    from tests.model_fixtures import write_bundle
+    write_bundle(model_root)
     environment["WHISPER_SUBTITLE_MODEL_DIR"] = str(model_root)
     module_help = run(
         [str(python), "-m", "whisper_subtitle", "--help"],

@@ -26,7 +26,7 @@ corepack pnpm workspace:finish
 corepack pnpm workspace:size
 ```
 
-`workspace:clean` 默认只预览 `build/`、Rust `target/`、Tauri/Web 测试与构建输出及 Vite/Python 缓存；`workspace:clean:apply` 仅应用这个白名单。`workspace:finish` 额外先验证当前发布目录全部文件哈希，再删除 `dist/WhisperSubtitle.previous-YYYYMMDD` 及同名 ZIP／SHA256 和当前可再生 ZIP，并清除 ZIP 校验条目。需要预览发布清理时运行 `powershell -NoProfile -File tools/maintenance/clean_workspace.ps1 -PruneReleases`。未知目录或其他用户压缩包不自动删除。
+`workspace:clean` 默认只预览 `build/`、Rust `target/`、Tauri/Web 测试与构建输出及 Vite/Python 缓存；`workspace:clean:apply` 仅应用这个白名单。`workspace:finish` 额外先验证当前发布目录全部文件哈希，再删除 `dist/Whisper.previous-YYYYMMDD` 及同名 ZIP／SHA256 和当前可再生 ZIP，并清除 ZIP 校验条目。需要预览发布清理时运行 `powershell -NoProfile -File tools/maintenance/clean_workspace.ps1 -PruneReleases`。未知目录或其他用户压缩包不自动删除。
 
 所有删除使用共同的仓库边界、Git 跟踪、路径联接和进程检查；永久删除，不送入回收站。当前可运行目录、唯一模型、环境、依赖和源码保持。下一次开发会按需重建编译缓存，首次编译较慢。`release:build` 成功后自动移除自己的发布中间态；失败时保留诊断，排障时可用 `-KeepBuild` 保留成功构建中间态。
 

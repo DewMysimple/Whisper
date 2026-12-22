@@ -1,4 +1,4 @@
-"""Typed data exchanged across WhisperSubtitle application boundaries."""
+"""Typed data exchanged across Whisper application boundaries."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 
 
 RECOGNITION_STRATEGIES = frozenset(
-    {"stable_primary", "mixed_zh_en", "zh_detail_review"}
+    {"stable_primary"}
 )
 
 
@@ -92,13 +92,6 @@ class TranscriptionRequest:
             raise TypeError("desktop must be bool")
         if self.recognition_strategy not in RECOGNITION_STRATEGIES:
             raise ValueError("recognition_strategy is unsupported")
-        if self.recognition_strategy != "stable_primary" and self.preset_id not in {
-            "cn",
-            "cn2",
-        }:
-            raise ValueError(
-                "enhanced recognition is only supported by cn and cn2"
-            )
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,17 +1,17 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "WhisperSubtitle",
+  "productName": "Whisper",
   "version": "0.1.0",
   "identifier": "local.whispersubtitle.desktop",
   "build": {
-    "beforeDevCommand": "corepack pnpm --filter @whisper-subtitle/web dev",
+    "beforeDevCommand": "corepack pnpm --filter @whisper/web dev",
     "devUrl": "http://127.0.0.1:1420",
     "frontendDist": "../../web/dist"
   },
   "app": {
     "windows": [
       {
-        "title": "WhisperSubtitle",
+        "title": "Whisper",
         "width": 1440,
         "height": 900,
         "minWidth": 1180,

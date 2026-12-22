@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from release_fixtures import write_standard_models
+
 
 ROOT = Path(__file__).resolve().parents[1]
 POWERSHELL = shutil.which("powershell.exe")
@@ -47,11 +49,7 @@ class ReleasePrerequisiteTests(unittest.TestCase):
         self.cargo_root.joinpath("bin/cargo.exe").write_bytes(b"discovery-only fixture")
         self.env["CARGO_HOME"] = str(self.cargo_root)
         self.model_root = self.root / "offline models"
-        model = self.model_root / "large-v3-turbo"
-        model.mkdir(parents=True)
-        # Structural validation fixtures, never passed to an inference engine.
-        (model / "config.json").write_text("{}", encoding="utf-8")
-        (model / "model.bin").write_bytes(b"structural fixture")
+        write_standard_models(self.model_root)
         self.sentinel = self.root / "build/keep.txt"
         self.sentinel.parent.mkdir()
         self.sentinel.write_text("diagnostics", encoding="utf-8")
@@ -126,7 +124,7 @@ class ReleasePrerequisiteTests(unittest.TestCase):
         script = ps_literal(self.root / "tools/release/build.ps1")
         result = self.powershell(f"& {script} -CheckOnly -ModelDir 'offline models'")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Models: large-v3-turbo", result.stdout)
+        self.assertIn("Models: qwen3-asr-1.7b", result.stdout)
         self.assertIn("No build was started", result.stdout)
         self.assert_untouched()
 
@@ -147,7 +145,7 @@ class ReleasePrerequisiteTests(unittest.TestCase):
         result = self.powershell(
             f"$ErrorActionPreference = 'Stop'; . {helper}; "
             "function Resolve-ReleaseCargo { throw 'cargo.exe was not found' }; "
-            f"Test-ReleasePrerequisites {ps_literal(self.root)} {ps_literal(sys.executable)} '' $true"
+            f"Test-ReleasePrerequisites {ps_literal(self.root)} {ps_literal(sys.executable)} ''"
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Offline model directory is missing", result.stderr)
@@ -155,7 +153,7 @@ class ReleasePrerequisiteTests(unittest.TestCase):
         self.assert_untouched()
 
     def test_incomplete_model_stops_before_mutation(self):
-        (self.model_root / "large-v3-turbo/model.bin").unlink()
+        (self.model_root / "qwen3-forced-aligner-0.6b/model.safetensors").unlink()
         self.env["WHISPER_SUBTITLE_MODEL_DIR"] = str(self.model_root)
         result = self.check()
         self.assertNotEqual(result.returncode, 0)

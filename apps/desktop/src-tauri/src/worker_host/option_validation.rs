@@ -19,17 +19,9 @@ pub(super) fn valid_parameter(name: &str, value: &Value) -> bool {
     if !matches_rule(value, rule) {
         return false;
     }
-    if name == "temperature"
-        && let Some(items) = value.as_array()
-    {
-        return items
-            .windows(2)
-            .all(|pair| pair[0].as_f64() < pair[1].as_f64());
-    }
     if let Some(text) = value.as_str() {
         return text.chars().all(|c| c >= ' ' || matches!(c, '\n' | '\t'))
-            && (matches!(name, "prepend_punctuations" | "append_punctuations")
-                || !text.trim().is_empty());
+            && !text.trim().is_empty();
     }
     true
 }
@@ -72,12 +64,6 @@ fn matches_rule(value: &Value, rule: &Value) -> bool {
                 && rule["minimum"].as_f64().is_none_or(|min| number >= min)
                 && rule["maximum"].as_f64().is_none_or(|max| number <= max)
         }),
-        Some("array") => value.as_array().is_some_and(|items| {
-            let count = items.len() as u64;
-            rule["minItems"].as_u64().is_none_or(|min| count >= min)
-                && rule["maxItems"].as_u64().is_none_or(|max| count <= max)
-                && items.iter().all(|item| matches_rule(item, &rule["items"]))
-        }),
         None => rule.get("enum").is_some(),
         _ => false,
     }
@@ -114,25 +100,23 @@ mod tests {
         for (name, value) in [
             ("language", json!(null)),
             ("language", json!("yue")),
-            ("temperature", json!([0.0, 0.2, 0.6])),
             ("vad_threshold", json!(0.65)),
-            ("prefix", json!(null)),
-            ("suppress_tokens", json!([-1, 25])),
-            ("prepend_punctuations", json!("")),
+            ("initial_prompt", json!(null)),
+            ("word_timestamps", json!(true)),
+            ("chunk_length", json!(30)),
             ("max_new_tokens", json!(400)),
         ] {
             assert!(valid_parameter(name, &value), "{name}");
         }
         for (name, value) in [
             ("language", json!("invalid")),
-            ("beam_size", json!(1.5)),
-            ("temperature", json!([0.8, 0.2])),
-            ("temperature", json!([])),
+            ("beam_size", json!(1)),
+            ("temperature", json!(0.4)),
             ("vad_filter", json!(1)),
-            ("max_new_tokens", json!(449)),
+            ("chunk_length", json!(31)),
+            ("max_new_tokens", json!(441)),
             ("hotwords", json!(" \n")),
-            ("prefix", json!("bad\u{0000}")),
-            ("suppress_tokens", json!([51865])),
+            ("initial_prompt", json!("bad\u{0000}")),
             ("device", json!("cuda")),
         ] {
             assert!(!valid_parameter(name, &value), "{name}");

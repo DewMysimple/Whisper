@@ -61,7 +61,7 @@ const DRAFT: TranscriptionDraft = {
       valid: true,
     },
   ],
-  modelId: 'large-v3-turbo',
+  modelId: 'qwen3-asr-1.7b',
   basePresetId: 'en_v1',
   profileMode: 'transcript',
   overrides: {},
@@ -130,7 +130,7 @@ describe('TauriDesktopBridge', () => {
                       device: 'cpu',
                       device_index: 0,
                       name: 'CPU',
-                      compute_types: ['int8', 'float32'],
+                      compute_types: ['float32'],
                     },
                   ],
                 },
@@ -277,7 +277,7 @@ describe('TauriDesktopBridge', () => {
         schema_version: 1,
         type: 'event',
         event: 'model.loading',
-        data: { model_id: 'large-v3-turbo' },
+        data: { model_id: 'qwen3-asr-1.7b' },
       },
     });
     finishHealth({ data: { result: { model_loaded: false } } });
@@ -351,11 +351,11 @@ describe('TauriDesktopBridge', () => {
     const bridge = new TauriDesktopBridge();
     await expect(bridge.getHardwareCapabilities()).resolves.toEqual({
       cpuThreads: 8,
-      devices: [{ device: 'cpu', deviceIndex: 0, name: 'CPU', computeTypes: ['int8', 'float32'] }],
+      devices: [{ device: 'cpu', deviceIndex: 0, name: 'CPU', computeTypes: ['float32'] }],
     });
     const execution = {
       device: 'cpu' as const,
-      compute_type: 'int8' as const,
+      compute_type: 'float32' as const,
       cpu_threads: 0,
       device_index: 0,
     };
@@ -400,7 +400,7 @@ describe('TauriDesktopBridge', () => {
       'start_transcription',
       expect.objectContaining({
         draft: expect.objectContaining({
-          modelId: 'large-v3-turbo',
+          modelId: 'qwen3-asr-1.7b',
           output: expect.objectContaining({
             subtitle: {
               maxCharactersPerLine: 42,
@@ -420,7 +420,7 @@ describe('TauriDesktopBridge', () => {
         task: expect.objectContaining({
           id: 'task-real-1',
           title: 'lesson.wav',
-          modelId: 'large-v3-turbo',
+          modelId: 'qwen3-asr-1.7b',
           createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
         }),
       }),
@@ -445,46 +445,12 @@ describe('TauriDesktopBridge', () => {
           output_paths: ['F:\\Text\\lesson.txt'],
           quality_diagnostics: {
             detected_language: 'zh',
-            language_probability: 0.92,
+            language_probability: null,
             segment_count: 2,
-            fallback_segment_count: 1,
-            max_temperature: 0.4,
-            low_confidence_count: 1,
-            recognition_strategy: 'mixed_zh_en',
-            secondary_pass_count: 1,
-            replaced_region_count: 1,
-            review_region_count: 0,
-            rejected_region_count: 0,
-            detail_candidates: [
-              {
-                start: 35,
-                end: 40,
-                chinese_probability: 0.94,
-                primary_text: '拟太环境',
-                candidate_text: '拟态环境',
-                decision: 'replaced',
-                reason: 'hotword_recovered',
-                primary_word_probability: 0.62,
-                candidate_word_probability: 0.91,
-                primary_log_probability: -0.85,
-                candidate_log_probability: -0.62,
-                recovered_hotwords: ['拟态'],
-              },
-            ],
-            language_regions: [
-              {
-                start: 25,
-                end: 31.5,
-                top_language: 'en',
-                top_probability: 0.91,
-                english_probability: 0.91,
-                chinese_probability: 0.04,
-                primary_text: '第一遍文本',
-                candidate_text: 'This is an English candidate.',
-                decision: 'replaced',
-                reason: null,
-              },
-            ],
+            fallback_segment_count: 0,
+            max_temperature: 0,
+            low_confidence_count: 0,
+            recognition_strategy: 'stable_primary',
             hotword_audit: {
               term_count: 2,
               matched_count: 1,
@@ -493,19 +459,7 @@ describe('TauriDesktopBridge', () => {
               missing_terms: ['simulacra-self'],
               omitted_term_count: 0,
             },
-            segments: [
-              {
-                index: 1,
-                start: 3,
-                end: 5,
-                text: '需要复核',
-                temperature: 0.4,
-                avg_logprob: -1.2,
-                compression_ratio: 2.5,
-                no_speech_prob: 0.1,
-                reasons: ['fallback_temperature'],
-              },
-            ],
+            segments: [],
           },
         },
       },
@@ -518,22 +472,8 @@ describe('TauriDesktopBridge', () => {
         outputPaths: ['F:\\Text\\lesson.txt'],
         qualityDiagnostics: expect.objectContaining({
           detectedLanguage: 'zh',
-          lowConfidenceCount: 1,
-          recognitionStrategy: 'mixed_zh_en',
-          languageRegions: [
-            expect.objectContaining({
-              englishProbability: 0.91,
-              decision: 'replaced',
-            }),
-          ],
-          detailCandidates: [
-            expect.objectContaining({
-              primaryText: '拟太环境',
-              candidateText: '拟态环境',
-              decision: 'replaced',
-              recoveredHotwords: ['拟态'],
-            }),
-          ],
+          lowConfidenceCount: 0,
+          recognitionStrategy: 'stable_primary',
           hotwordAudit: expect.objectContaining({
             matchedTerms: ['Walter Lippmann'],
           }),
@@ -690,9 +630,9 @@ describe('TauriDesktopBridge', () => {
 
   it('opens a catalog model directory by model id without accepting a UI path', async () => {
     const bridge = new TauriDesktopBridge();
-    await bridge.openModelDirectory('large-v3-turbo');
+    await bridge.openModelDirectory('qwen3-asr-1.7b');
     expect(native.invoke).toHaveBeenCalledWith('open_model_directory', {
-      modelId: 'large-v3-turbo',
+      modelId: 'qwen3-asr-1.7b',
     });
   });
 
@@ -717,7 +657,7 @@ describe('TauriDesktopBridge', () => {
     expect(native.invoke).toHaveBeenCalledWith('show_app_notification', {
       status: 'power',
       title: '总耗时 04:27 · 60 秒后关机',
-      detail: '点击通知返回 WhisperSubtitle，可取消本次关机。',
+      detail: '点击通知返回 Whisper，可取消本次关机。',
     });
   });
 

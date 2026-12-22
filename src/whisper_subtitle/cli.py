@@ -1,4 +1,4 @@
-"""Unified command-line interface for WhisperSubtitle."""
+"""Unified command-line interface for Whisper."""
 
 import argparse
 import os
@@ -30,7 +30,7 @@ def _configure_cli_encoding():
 
 
 def _build_parser():
-    parser = argparse.ArgumentParser(prog="whisper-subtitle")
+    parser = argparse.ArgumentParser(prog="whisper")
     subparsers = parser.add_subparsers(dest="command")
 
     transcribe = subparsers.add_parser(
@@ -85,7 +85,7 @@ def _batch_options(transcribe):
         help="本地模型目录或 Hugging Face 缓存根目录",
     )
     transcribe.add_argument("--model", choices=SUPPORTED_MODEL_IDS, default=DEFAULT_MODEL_ID,
-                            help="本地识别模型（默认: large-v3-turbo）")
+                            help=f"本地识别模型（默认: {DEFAULT_MODEL_ID}）")
 
 
 def _run_transcribe(args):

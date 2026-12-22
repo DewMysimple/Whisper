@@ -33,7 +33,7 @@ RUNS_DIR = BENCHMARK_DIR / "runs"
 GOLDEN_DIR = PROJECT_ROOT / "tests" / "golden"
 BASELINE_PATH = BENCHMARK_DIR / "baseline.json"
 PARAMETERS_PATH = GOLDEN_DIR / "parameters.json"
-CLI_PATH = PROJECT_ROOT / "whisper_env" / "Scripts" / "whisper-subtitle.exe"
+CLI_PATH = PROJECT_ROOT / "whisper_env" / "Scripts" / "whisper.exe"
 
 TIMING_METRICS = {
     "startup_to_model_load_start_seconds",
@@ -185,7 +185,7 @@ def run_preset(preset_name: str, handle, run_label: str, cli_path: Path) -> dict
     for line in process.stdout:
         now = time.perf_counter()
         output_lines.append(line)
-        if "正在加载 Whisper" in line and "model_load_start" not in events:
+        if "正在加载本地模型" in line and "model_load_start" not in events:
             events["model_load_start"] = now
         elif "模型加载完成" in line and "model_load_end" not in events:
             events["model_load_end"] = now
@@ -242,12 +242,12 @@ def run_preset(preset_name: str, handle, run_label: str, cli_path: Path) -> dict
         gpu_method = "NVML device-used delta (process metric unavailable)"
 
     preset = derive_preset(
-        get_preset_by_cli_alias(preset_name).id, {}, model_id="large-v3-turbo"
+        get_preset_by_cli_alias(preset_name).id, {}, model_id="qwen3-asr-1.7b"
     )
     return {
         "preset_id": preset.id,
-        "entrypoint": f"whisper-subtitle transcribe --preset {preset.cli_alias}",
-        "model": "Whisper Large-V3-Turbo",
+        "entrypoint": f"whisper transcribe --preset {preset.cli_alias}",
+        "model": "Qwen3-ASR 1.7B",
         "params": preset.transcription_options(),
         "postprocess": get_postprocess_label(preset),
         "metrics": {

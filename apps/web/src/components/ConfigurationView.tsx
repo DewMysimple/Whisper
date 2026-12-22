@@ -3,7 +3,7 @@ import { Check, Cpu, FolderOpen, RefreshCw, RotateCcw } from 'lucide-react';
 import { desktopBridge } from '../bridge';
 import type { LocalModelDescriptor } from '../contracts/desktop';
 import { PRESETS, getPreset } from '../data/presets';
-import { getModelLabel, isQwenModel, supportsParameter } from '../data/models';
+import { getModelLabel, supportsParameter } from '../data/models';
 import { PARAMETER_GROUPS } from '../data/parameterPresentation';
 import { errorMessage } from '../state/workspaceDraft';
 import { useWorkspace } from '../state/workspace';
@@ -68,7 +68,7 @@ function LocalModels() {
           <p className="step-label">LOCAL MODELS</p>
           <h2 id="local-model-title">本地模型</h2>
           <p className="config-description">
-            选择下一次任务使用的模型，启动任务时加载。未安装的模型暂不可选。
+            两款模型均支持多语言原声转录，生成 SRT 时共用逐词对齐模型。
           </p>
         </div>
         <Button
@@ -107,13 +107,7 @@ function LocalModels() {
                 )}
               </span>
               <span className="config-model-description">
-                {isQwenModel(model.id)
-                  ? '多语言原声转录 · 共享逐词对齐模型'
-                  : model.id === 'large-v3-turbo'
-                    ? '速度优先 · 原声转录'
-                    : model.id === 'large-v3'
-                      ? '精度优先 · 支持翻译为英语'
-                      : '较低资源占用 · 支持翻译为英语'}
+                {model.id === 'qwen3-asr-1.7b' ? '质量优先 · 默认模型' : '轻量模型 · 占用显存更少'}
               </span>
             </CardButton>
             <div className="config-model-footer">
@@ -198,9 +192,7 @@ export function ConfigurationView() {
                 options={PRESETS.map((preset) => ({ id: preset.id, label: preset.label }))}
               />
             </div>
-            <p className="config-description">
-              修改后移出输入框即保存；“恢复默认”重新采用当前模型的校准值。
-            </p>
+            <p className="config-description">修改后自动保存到当前模型与识别模式。</p>
             <Button disabled={customCount === 0} onClick={() => reset()}>
               <RotateCcw size={15} />
               恢复当前配置默认值
@@ -225,11 +217,7 @@ export function ConfigurationView() {
                   <div>
                     <p className="step-label">INFERENCE PARAMETERS</p>
                     <h2>{group.title}</h2>
-                    <p className="config-description">
-                      {isQwenModel(modelId) && group.title === '解码与采样'
-                        ? '控制每个窗口生成的文字长度。'
-                        : group.description}
-                    </p>
+                    <p className="config-description">{group.description}</p>
                   </div>
                   <span className="config-section-count">{group.keys.length} 项参数</span>
                 </header>

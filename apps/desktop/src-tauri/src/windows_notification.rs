@@ -9,7 +9,7 @@ use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
 pub const APP_USER_MODEL_ID: &str = "local.whispersubtitle.desktop";
-const APP_DISPLAY_NAME: &str = "WhisperSubtitle";
+const APP_DISPLAY_NAME: &str = "Whisper";
 const NOTIFICATION_ICON: &[u8] = include_bytes!("../../../web/src/assets/mysimple-logo.png");
 
 fn notification_icon_path() -> Result<PathBuf, String> {
@@ -66,7 +66,7 @@ fn heading(status: &str) -> Result<&'static str, String> {
         "completed" => Ok("转录任务已完成"),
         "failed" => Ok("转录任务需要处理"),
         "cancelled" => Ok("转录任务已取消"),
-        "power" => Ok("WhisperSubtitle 电源操作"),
+        "power" => Ok("Whisper 电源操作"),
         _ => Err(format!("unsupported task notification status: {status}")),
     }
 }
@@ -74,7 +74,7 @@ fn heading(status: &str) -> Result<&'static str, String> {
 fn focus_main_window(app: &AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window("main")
-        .ok_or_else(|| "WhisperSubtitle main window is unavailable".to_owned())?;
+        .ok_or_else(|| "Whisper main window is unavailable".to_owned())?;
     window
         .show()
         .map_err(|error| format!("main window could not be shown: {error}"))?;
@@ -100,14 +100,14 @@ pub fn show_task_notification(
         .text2(detail)
         .icon(&icon_path, IconCrop::Circular, APP_DISPLAY_NAME)
         .duration(ToastDuration::Long)
-        .add_button("返回 WhisperSubtitle", "open-app")
+        .add_button("返回 Whisper", "open-app")
         .on_activated(move |_| {
             let _ = focus_main_window(&activation_handle);
             Ok(())
         })
         .sound(None)
         .show()
-        .map_err(|error| format!("WhisperSubtitle notification could not be shown: {error}"))
+        .map_err(|error| format!("Whisper notification could not be shown: {error}"))
 }
 
 #[cfg(test)]
@@ -119,7 +119,7 @@ mod tests {
         assert_eq!(heading("completed").unwrap(), "转录任务已完成");
         assert_eq!(heading("failed").unwrap(), "转录任务需要处理");
         assert_eq!(heading("cancelled").unwrap(), "转录任务已取消");
-        assert_eq!(heading("power").unwrap(), "WhisperSubtitle 电源操作");
+        assert_eq!(heading("power").unwrap(), "Whisper 电源操作");
         assert!(heading("running").is_err());
     }
 }

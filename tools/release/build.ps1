@@ -6,7 +6,6 @@ param(
     [string]$WebView2Installer = "",
     [string]$OutputRoot = "",
     [switch]$IncludeInstaller,
-    [switch]$WhisperOnly,
     [switch]$IncludeArchive,
     [switch]$KeepBuild,
     [switch]$CheckOnly
@@ -19,7 +18,6 @@ $RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $BuildRoot = Join-Path $RepositoryRoot "build\release"
 $StageRoot = Join-Path $BuildRoot "stage"
 $DistRoot = Join-Path $RepositoryRoot "dist"
-$IncludeQwen = -not $WhisperOnly
 
 . (Join-Path $RepositoryRoot "tools\maintenance\generated_paths.ps1")
 . (Join-Path $PSScriptRoot "prerequisites.ps1")
@@ -43,7 +41,7 @@ try {
     }
 
     try {
-        $prerequisites = Test-ReleasePrerequisites -RepositoryRoot $RepositoryRoot -BootstrapPython $BootstrapPython -ModelDir $ModelDir -IncludeQwen $IncludeQwen
+        $prerequisites = Test-ReleasePrerequisites -RepositoryRoot $RepositoryRoot -BootstrapPython $BootstrapPython -ModelDir $ModelDir
     } catch {
         [Console]::Error.WriteLine($_.Exception.Message)
         exit 1
@@ -55,7 +53,6 @@ try {
     $BootstrapPython = $prerequisites.Python
     $ModelSource = $prerequisites.ModelSource
     $ModelArguments = @("--source", $ModelSource)
-    if ($IncludeQwen) { $ModelArguments += "--include-qwen" }
     Remove-GeneratedPath -Path $BuildRoot -RepositoryRoot $RepositoryRoot -AllowedRoots @($BuildRoot)
     New-Item -ItemType Directory -Force -Path $BuildRoot, $StageRoot, $DistRoot | Out-Null
 
@@ -74,16 +71,19 @@ try {
     Assert-LastExitCode "project wheel build"
     $Wheels = @(Get-ChildItem -LiteralPath $WheelRoot -Filter "whisper_subtitle-$Version-*.whl")
     if ($Wheels.Count -ne 1) { throw "Expected exactly one project wheel, found $($Wheels.Count)" }
-    & $Python -m pip install $Wheels[0].FullName
+    # Resolve the CUDA build before installing project dependencies. The default
+    # PyPI build also satisfies the torch version constraint but may be CPU-only.
+    $TorchRequirement = & $Python -c @"
+import sys
+from importlib.metadata import distributions
+project, = distributions(path=[sys.argv[1]])
+print(next(requirement for requirement in project.requires if requirement.startswith('torch==')))
+"@ $Wheels[0].FullName
+    Assert-LastExitCode "Qwen runtime requirement from project metadata"
+    & $Python -m pip install --disable-pip-version-check --timeout 60 --retries 8 $TorchRequirement --index-url "https://download.pytorch.org/whl/cu128"
+    Assert-LastExitCode "Qwen CUDA runtime install"
+    & $Python -m pip install --disable-pip-version-check --timeout 60 --retries 8 $Wheels[0].FullName
     Assert-LastExitCode "project wheel install"
-    if ($IncludeQwen) {
-        $TorchRequirement = & $Python -c "import importlib.metadata as m; print(next(r.split(';')[0].strip() for r in m.requires('whisper_subtitle') if r.startswith('torch==')))"
-        Assert-LastExitCode "Qwen runtime requirement from project metadata"
-        & $Python -m pip install --disable-pip-version-check --timeout 60 --retries 8 $TorchRequirement --index-url "https://download.pytorch.org/whl/cu128"
-        Assert-LastExitCode "Qwen CUDA runtime install"
-        & $Python -m pip install --disable-pip-version-check --timeout 60 --retries 8 "$($Wheels[0].FullName)[qwen]"
-        Assert-LastExitCode "Qwen optional dependencies"
-    }
     & $Python -m pip check
     Assert-LastExitCode "fresh build environment pip check"
 
@@ -94,19 +94,16 @@ try {
     $WorkerBuildStamp = Join-Path $PyInstallerRoot "worker-build.json"
     @{ revision = Get-ReleaseBuildRevision; builtAt = Get-ReleaseBuildTime } |
         ConvertTo-Json -Compress | Set-Content -LiteralPath $WorkerBuildStamp -Encoding Ascii
-    $PreviousBundleQwen = $env:WHISPER_SUBTITLE_BUNDLE_QWEN
     $PreviousWorkerBuildStamp = $env:WHISPER_SUBTITLE_WORKER_BUILD_STAMP
     try {
-        $env:WHISPER_SUBTITLE_BUNDLE_QWEN = if ($IncludeQwen) { "1" } else { "0" }
         $env:WHISPER_SUBTITLE_WORKER_BUILD_STAMP = $WorkerBuildStamp
         & $Python -m PyInstaller --clean --noconfirm --distpath $WorkerDist --workpath $WorkerWork "tools/release/worker.spec"
         Assert-LastExitCode "PyInstaller Worker build"
     } finally {
-        $env:WHISPER_SUBTITLE_BUNDLE_QWEN = $PreviousBundleQwen
         $env:WHISPER_SUBTITLE_WORKER_BUILD_STAMP = $PreviousWorkerBuildStamp
     }
-    $WorkerSource = Join-Path $WorkerDist "whisper-subtitle-worker"
-    if (-not (Test-Path -LiteralPath (Join-Path $WorkerSource "whisper-subtitle-worker.exe"))) {
+    $WorkerSource = Join-Path $WorkerDist "whisper-worker"
+    if (-not (Test-Path -LiteralPath (Join-Path $WorkerSource "whisper-worker.exe"))) {
         throw "Frozen Worker executable was not produced"
     }
 
@@ -116,7 +113,7 @@ try {
     & $Python -m cyclonedx_py environment --output-reproducible --spec-version 1.6 --output-format JSON --output-file (Join-Path $DistributionStage "sbom-python.cdx.json") --pyproject "pyproject.toml" $Python
     Assert-LastExitCode "CycloneDX SBOM generation"
     Copy-Item -LiteralPath "tools/release/README.md" -Destination (Join-Path $DistributionStage "README.md")
-    Move-Item -LiteralPath (Join-Path $WorkerSource "WhisperSubtitle-CLI.exe") -Destination $StageRoot
+    Move-Item -LiteralPath (Join-Path $WorkerSource "Whisper-CLI.exe") -Destination $StageRoot
     Move-Item -LiteralPath $WorkerSource -Destination (Join-Path $InternalStage "worker")
     & $Python "tools/release/stage_models.py" @ModelArguments --destination (Join-Path $InternalStage "models")
     Assert-LastExitCode "offline model bundles"

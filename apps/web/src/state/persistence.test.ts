@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TaskSnapshot } from '../contracts/desktop';
+import { hasReusableDraft, canResumeTask } from './workspaceTaskState';
 import { getPreset } from '../data/presets';
 import { getSubtitlePreset } from '../data/subtitlePresets';
 import {
@@ -25,11 +26,10 @@ const preferences: WorkspacePreferences = {
   workspaceWidth: 1600,
   topbarHeight: 132,
   topbarCollapsed: false,
-  selectedModelId: 'large-v3-turbo',
+  selectedModelId: 'qwen3-asr-1.7b',
   selectedPresetId: 'en_v1',
   profileMode: 'transcript',
   recognitionStrategy: 'stable_primary',
-  recognitionStrategyProfiles: {},
   parameters: { ...getPreset('en_v1').parameters },
   overrides: {},
   parameterProfiles: {},
@@ -52,7 +52,7 @@ const runningTask: TaskSnapshot = {
   title: 'persisted.wav',
   sourceCount: 1,
   presetId: 'en_v1',
-  modelId: 'large-v3-turbo',
+  modelId: 'qwen3-asr-1.7b',
   isCustom: false,
   status: 'running',
   progress: 50,
@@ -199,7 +199,7 @@ describe('desktop workspace persistence', () => {
           ...runningTask,
           draft: {
             inputs: [],
-            modelId: 'large-v3-turbo',
+            modelId: 'qwen3-asr-1.7b',
             basePresetId: 'en_v1',
             profileMode: 'transcript',
             overrides: {},
@@ -231,7 +231,10 @@ describe('desktop workspace persistence', () => {
       importPreferences(
         JSON.stringify({
           schemaVersion: 1,
-          preferences: { ...preferences, parameters: { ...preferences.parameters, beam_size: 99 } },
+          preferences: {
+            ...preferences,
+            parameters: { ...preferences.parameters, chunk_length: 99 },
+          },
         }),
       ),
     ).toThrow(/字段或参数范围/);
@@ -258,94 +261,130 @@ describe('desktop workspace persistence', () => {
         },
       }),
     );
-    expect(restored.parameters.temperature).toEqual([0, 0.2, 0.4, 0.6]);
+    expect(restored.parameters).not.toHaveProperty('temperature');
     expect(restored.parameters.initial_prompt).toBeNull();
     expect(restored.overrides).toEqual({});
   });
 
-  it('preserves the selected model and migrates its legacy profile without rewriting task history', () => {
-    const legacy = {
-      schemaVersion: 1,
-      preferences: {
-        ...preferences,
-        selectedModelId: 'medium',
-        parameterProfiles: undefined,
+  it.each(['tiny', 'base', 'small', 'medium', 'large-v3', 'large-v3-turbo'])(
+    'migrates %s preferences without relabelling or rerunning history',
+    (modelId) => {
+      const snapshot = {
+        modelId,
+        inputs: [],
+        basePresetId: 'en_v1',
+        output: preferences.output,
         overrides: { beam_size: 8 },
-        parameters: { ...preferences.parameters, beam_size: 8 },
-      },
-      tasks: [{ ...runningTask, status: 'completed', modelId: 'medium' }],
-    };
-    localStorage.setItem('whisper-subtitle.desktop-state.v1', JSON.stringify(legacy));
-
-    const restored = loadWorkspaceState();
-    expect(restored?.preferences.selectedModelId).toBe('medium');
-    expect(restored?.preferences.parameters.beam_size).toBe(8);
-    expect(restored?.preferences.parameterProfiles['medium:en_v1']?.beam_size).toBe(8);
-    expect(restored?.tasks[0]?.modelId).toBe('medium');
-  });
-
-  it('migrates an unsupported Turbo translation profile back to transcription', () => {
-    const legacy = {
-      schemaVersion: 1,
-      preferences: {
-        ...preferences,
-        selectedModelId: 'large-v3-turbo',
-        parameters: { ...preferences.parameters, task: 'translate' },
-        overrides: { task: 'translate' },
-        parameterProfiles: {
-          'large-v3-turbo:en_v1': { task: 'translate' },
+        effectiveParameters: { beam_size: 8, task: 'translate' },
+        execution: { compute_type: 'int8' },
+      };
+      const legacy = {
+        schemaVersion: 1,
+        preferences: {
+          ...preferences,
+          selectedModelId: modelId,
+          executionOptions: { device: 'cpu', cpu_threads: 2, compute_type: 'int8' },
+          overrides: { beam_size: 8 },
+          parameters: { beam_size: 8 },
+          parameterProfiles: {
+            [`${modelId}:en_v1`]: { beam_size: 8 },
+            'qwen3-asr-1.7b:en_v1': { hotwords: 'Qwen' },
+          },
         },
-      },
-      tasks: [],
-    };
-    localStorage.setItem('whisper-subtitle.desktop-state.v1', JSON.stringify(legacy));
+        tasks: [
+          {
+            ...runningTask,
+            modelId,
+            draft: snapshot,
+            mediaStates: [{ path: 'a.wav', status: 'failed', stage: '', elapsedSeconds: 0 }],
+          },
+        ],
+      };
+      const notice = vi.fn();
+      localStorage.setItem('migration-test', JSON.stringify(legacy));
+      const restored = loadWorkspaceState('migration-test', notice)!;
+      expect(notice).toHaveBeenCalledWith(expect.stringContaining('Qwen3-ASR 1.7B'));
+      expect(JSON.parse(localStorage.getItem('migration-test.pre-qwen-preferences')!)).toEqual(
+        legacy.preferences,
+      );
+      expect(restored.preferences).toMatchObject({
+        selectedModelId: 'qwen3-asr-1.7b',
+        executionOptions: { device: 'cpu', cpu_threads: 2, compute_type: 'auto' },
+        overrides: { hotwords: 'Qwen' },
+        theme: preferences.theme,
+        output: preferences.output,
+      });
+      expect(restored.preferences.parameterProfiles).toEqual({
+        'qwen3-asr-1.7b:en_v1': { hotwords: 'Qwen' },
+      });
+      expect(restored.tasks[0]).toMatchObject({ modelId, draft: snapshot, status: 'failed' });
+      expect(hasReusableDraft(restored.tasks[0]!)).toBe(false);
+      expect(canResumeTask(restored.tasks[0]!)).toBe(false);
+      saveWorkspaceState(restored.preferences, restored.tasks, 'migration-test');
+      expect(loadWorkspaceState('migration-test')!.tasks[0]).toEqual(restored.tasks[0]);
+    },
+  );
 
-    const restored = loadWorkspaceState();
-    expect(restored?.preferences.parameters.task).toBe('transcribe');
-    expect(restored?.preferences.parameterProfiles['large-v3-turbo:en_v1']?.task).toBeUndefined();
-  });
-
-  it('removes retired recognition strategies while importing preferences', () => {
-    const mixed = {
-      ...preferences,
-      selectedPresetId: 'cn2' as const,
-      recognitionStrategy: 'mixed_zh_en' as const,
-      recognitionStrategyProfiles: {
-        'large-v3-turbo:cn2': 'mixed_zh_en' as const,
-      },
+  it('retains Qwen overrides from the old combined parameter projection without reviving inactive options', () => {
+    const effectiveParameters = {
+      ...preferences.parameters,
+      beam_size: 5,
+      temperature: 0,
+      task: 'transcribe',
+      hotwords: '术语',
     };
-    expect(importPreferences(exportPreferences(mixed))).toEqual(
-      expect.objectContaining({
-        selectedPresetId: 'cn2',
-        recognitionStrategy: 'stable_primary',
-        recognitionStrategyProfiles: {},
+    const modelId = preferences.selectedModelId;
+    const overrides = { hotwords: '术语' };
+    const draft = {
+      inputs: [],
+      modelId,
+      basePresetId: 'en_v1',
+      output: preferences.output,
+      overrides,
+      effectiveParameters,
+    };
+    localStorage.setItem(
+      'migration-test',
+      JSON.stringify({
+        schemaVersion: 1,
+        preferences: {
+          ...preferences,
+          overrides,
+          parameters: effectiveParameters,
+          parameterProfiles: {
+            'large-v3:en_v1': { beam_size: 9 },
+            [`${modelId}:en_v1`]: overrides,
+          },
+        },
+        tasks: [{ ...runningTask, draft }],
       }),
     );
-
-    const invalid = JSON.parse(exportPreferences(mixed));
-    invalid.preferences.selectedPresetId = 'en_v2';
-    invalid.preferences.recognitionStrategy = 'mixed_zh_en';
-    invalid.preferences.recognitionStrategyProfiles = {
-      'large-v3-turbo:en_v2': 'mixed_zh_en',
-    };
-    const restored = importPreferences(JSON.stringify(invalid));
-    expect(restored.recognitionStrategy).toBe('stable_primary');
-    expect(restored.recognitionStrategyProfiles).toEqual({});
-
-    const detail = {
-      ...mixed,
-      recognitionStrategy: 'zh_detail_review' as const,
-      recognitionStrategyProfiles: {
-        'large-v3-turbo:cn2': 'zh_detail_review' as const,
-      },
-    };
-    expect(importPreferences(exportPreferences(detail))).toEqual(
-      expect.objectContaining({
-        recognitionStrategy: 'stable_primary',
-        recognitionStrategyProfiles: {},
-      }),
-    );
+    const restored = loadWorkspaceState('migration-test')!;
+    expect(restored.preferences.overrides).toEqual(overrides);
+    expect(restored.tasks[0]?.draft?.effectiveParameters).toEqual({
+      ...preferences.parameters,
+      ...overrides,
+    });
+    expect(hasReusableDraft(restored.tasks[0]!)).toBe(true);
   });
+
+  it.each(['mixed_zh_en', 'zh_detail_review'])(
+    'removes retired recognition strategy %s while importing preferences',
+    (recognitionStrategy) => {
+      const imported = importPreferences(
+        JSON.stringify({
+          schemaVersion: 1,
+          preferences: {
+            ...preferences,
+            recognitionStrategy,
+            recognitionStrategyProfiles: { 'large-v3:cn': recognitionStrategy },
+          },
+        }),
+      );
+      expect(imported.recognitionStrategy).toBe('stable_primary');
+      expect(imported).not.toHaveProperty('recognitionStrategyProfiles');
+    },
+  );
 
   it('migrates old version-one appearance fields and keeps the orange default restorable', () => {
     const legacy = JSON.parse(exportPreferences(preferences));
@@ -385,7 +424,7 @@ describe('desktop workspace persistence', () => {
         workspaceWidth: 1540,
         topbarHeight: 116,
         topbarCollapsed: false,
-        selectedModelId: 'large-v3-turbo',
+        selectedModelId: 'qwen3-asr-1.7b',
       }),
     );
     expect(migrated.output.preserveSourceMarkdown).toBe(false);

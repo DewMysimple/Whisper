@@ -12,7 +12,7 @@ const TASK: TaskSnapshot = {
   title: 'batch',
   sourceCount: 4,
   presetId: 'cn',
-  modelId: 'large-v3-turbo',
+  modelId: 'qwen3-asr-1.7b',
   isCustom: false,
   status: 'running',
   progress: 90,

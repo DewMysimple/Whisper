@@ -1359,7 +1359,7 @@ test('monitors the active task and manages dated history in a responsive grid', 
   await expect(monitor).toContainText('设计评审会议.m4a');
   await expect(monitor.getByLabel('当前任务日期版本与模型')).toContainText('2026-07-22 21:42');
   await expect(monitor.getByLabel('当前任务日期版本与模型')).toContainText('中文防幻觉');
-  await expect(monitor.getByLabel('当前任务日期版本与模型')).toContainText('Large V3 Turbo');
+  await expect(monitor.getByLabel('当前任务日期版本与模型')).toContainText('Qwen3-ASR 1.7B');
   await expect(monitor.getByRole('progressbar')).toHaveCount(2);
   await expect(monitor.getByRole('progressbar').first()).toHaveAttribute('aria-valuenow', '63');
   await expect(

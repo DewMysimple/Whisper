@@ -20,10 +20,10 @@ def test_environment_check_reports_missing_dependencies_and_actionable_model(tmp
 
     errors = check_environment(
         paths,
-        find_spec=lambda name: None if name == "faster_whisper" else object(),
+        find_spec=lambda name: None if name == "silero_vad" else object(),
     )
 
-    assert any("faster_whisper" in error for error in errors)
+    assert any("silero_vad" in error for error in errors)
     assert any("WHISPER_SUBTITLE_MODEL_DIR" in error for error in errors)
     assert not any("WhisperProject" in error or "src" in error for error in errors)
 
@@ -42,10 +42,8 @@ def test_legacy_environment_check_path_forwards_to_canonical_implementation():
 
 def test_worker_environment_uses_only_headless_runtime_requirements(tmp_path):
     model_root = tmp_path / "models"
-    snapshot = model_root / "hub" / "models--Systran--faster-whisper-large-v3-turbo" / "snapshots" / "one"
-    snapshot.mkdir(parents=True)
-    (snapshot / "config.json").write_text("{}", encoding="utf-8")
-    (snapshot / "model.bin").touch()
+    from tests.model_fixtures import write_bundle
+    write_bundle(model_root)
     paths = AppPaths.discover(
         explicit_model_dir=model_root,
         portable_root=False,

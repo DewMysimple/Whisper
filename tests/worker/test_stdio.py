@@ -68,7 +68,7 @@ def test_loop_emits_ready_health_ack_and_shutdown_ack_on_stdout_only():
 def test_bad_messages_return_errors_and_do_not_poison_following_commands():
     event_on_stdin = EventMessage(
         EventCode.MODEL_LOADING,
-        {"model_id": "large-v3-turbo"},
+        {"model_id": "qwen3-asr-1.7b"},
     )
     stdin = StringIO(
         "\n".join(

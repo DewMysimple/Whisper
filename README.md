@@ -1,10 +1,8 @@
-# WhisperSubtitle
+# Whisper
 
-WhisperSubtitle is a local, offline-first subtitle transcription application for Windows 11 x64. It combines a Tauri 2 desktop shell, a React/TypeScript workbench, and a persistent Python Worker powered by `faster-whisper`/CTranslate2 or Qwen3-ASR/PyTorch.
+Whisper creates TXT, Markdown and SRT files from local audio or video on Windows 11 x64. It uses **Qwen3-ASR 1.7B** by default. Choose **Qwen3-ASR 0.6B** for a smaller model. Both use a shared ForcedAligner for word timing. The desktop runs locally without an account or network service.
 
-It is designed for people who want to transcribe their own audio and video files without uploading media to a web service. The application has no account system, no backend server, and no production localhost service. A compatible local Whisper model and NVIDIA runtime are external prerequisites for the packaged Windows workflow.
-
-> Current status: active development, version `0.1.0`. The repository contains the source and the reproducible Windows packaging pipeline; generated release directories are not committed.
+**Upgrading from WhisperSubtitle?** The six OpenAI Whisper model variants have retired. See the [migration guide](docs/migration/legacy_entrypoints.md) for settings, task history and script changes. The Python package remains `whisper_subtitle` for compatibility.
 
 [中文说明](#中文说明) · [Architecture](#architecture) · [Installation](#installation) · [Development](#development) · [Documentation](#documentation)
 
@@ -16,19 +14,19 @@ It is designed for people who want to transcribe their own audio and video files
 - Keeps the inference model warm in a persistent Worker, with task queueing, cancellation, progress events, and idle model release.
 - Supports both an interactive Tauri desktop workflow and a headless JSON-lines Worker for controlled integration.
 - Performs bounded output previews and keeps the production WebView disconnected from arbitrary network endpoints.
-- Provides model/parameter and hardware workbenches; settings apply to the next task while queued/running tasks keep their frozen configuration.
-- Supports local Qwen3-ASR 1.7B/0.6B models with a shared ForcedAligner, alongside the existing Whisper models and default Large V3 Turbo.
+- Keeps model, profile and hardware settings fixed for queued and running tasks.
+- Supports folder watching, resumable batches and restricted local MCP tools. See the [automation guide](docs/automation.md).
 
 ## Presets
 
 | CLI alias | Mode | Intended use |
 | --- | --- | --- |
-| `cn` | Chinese standard | Chinese speech with the standard context and post-processing strategy |
-| `cn2` | Chinese anti-hallucination | Chinese speech with stricter thresholds, disabled previous-text context, and repetition cleanup |
-| `en` | English standard | English speech with the standard context and post-processing strategy |
-| `en2` | English anti-hallucination | English speech with stricter thresholds and trailing hallucination cleanup |
+| `cn` | Chinese standard | Standard Chinese formatting |
+| `cn2` | Chinese anti-hallucination | Chinese formatting with repetition cleanup |
+| `en` | English standard | Standard English formatting |
+| `en2` | English anti-hallucination | English formatting with trailing repetition cleanup |
 
-The default CLI preset is `en`. Desktop preset selection and Worker requests are derived from the same Python registry in `src/whisper_subtitle/domain/presets.py`. Supported model identities are maintained separately in `src/whisper_subtitle/domain/models.py` and projected into TypeScript and Rust by `tools/codegen/generate_model_catalog.py`. The desktop model/parameter workbench offers the settings supported by the selected backend, saved independently for each model/preset. Local model validation and frozen task snapshots remain enforced. See [Qwen setup and capabilities](docs/development/qwen_asr.md).
+The default CLI preset is `en`. All four presets use automatic speech language detection. They control formatting and cleanup. Translation is unavailable. Desktop preset selection and Worker requests are derived from the same Python registry in `src/whisper_subtitle/domain/presets.py`. Supported model identities are maintained separately in `src/whisper_subtitle/domain/models.py` and projected into TypeScript and Rust by `tools/codegen/generate_model_catalog.py`. The desktop model/parameter workbench offers the settings supported by the selected backend, saved independently for each model/preset. Local model validation and frozen task snapshots remain enforced. See [Qwen setup and capabilities](docs/development/qwen_asr.md).
 
 ## Architecture
 
@@ -42,90 +40,68 @@ Tauri 2 / Rust Host
 persistent Python Worker
           │
           ▼
-TranscriptionService → faster-whisper / CTranslate2 or Qwen / PyTorch → TXT / Markdown / SRT
+TranscriptionService → PyAV + Silero VAD → Qwen3-ASR + optional alignment → TXT / Markdown / SRT
 ```
-
-The runtime boundary is deliberate:
 
 - `apps/web` owns the desktop workbench, settings, task history, metrics, and presentation state.
 - `apps/desktop/src-tauri` owns the native window, exact Tauri commands, Worker lifecycle, and protocol validation.
 - `src/whisper_subtitle` owns model and preset catalogs, transcription orchestration, media discovery, runtime checks, post-processing, and output storage.
 - `contracts/desktop_ipc/v1` defines the cross-language Desktop IPC contract.
-- The production desktop loads local compiled assets and starts a controlled Worker process; it does not open a browser or listen on localhost.
+- The production desktop loads local compiled assets and starts a controlled Worker process. It does not open a browser or listen on localhost.
 
 ## Installation
 
-### Runtime prerequisites
+### Portable desktop and CLI
 
-- Windows 11 x64
-- Python 3.10 or newer for source development
-- Node.js 24.x and Corepack/pnpm for the React/Tauri development toolchain
-- A compatible NVIDIA driver/GPU for the intended packaged workflow
-- A local Whisper model, normally `large-v3-turbo`
+Keep the complete `Whisper` folder together. Open `Whisper.exe` for the desktop or run `.\Whisper-CLI.exe check` in PowerShell inside that folder. The portable build includes model weights and runtimes. Windows 11 x64 and WebView2 are required. Use a compatible NVIDIA driver for GPU inference. CPU execution uses FP32.
 
 ### Set up the source tree
 
-From PowerShell:
+Use Python 3.10 or newer, Node.js 24.x, Corepack and the pinned Rust toolchain. From a PowerShell session with Windows C++ Build Tools available, run the following commands. The Torch install shown targets the CUDA build used by the Windows packaging scripts. For a CPU development environment, skip that line.
 
 ```powershell
-git clone <repository-url>
-cd WhisperSubtitle
-
-py -3.10 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-
+git clone <repository-url> Whisper
+cd Whisper
+py -3 -m venv whisper_env
+.\whisper_env\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+python -m pip install -e ".[dev]"
 corepack enable
-corepack pnpm install
+corepack pnpm install --frozen-lockfile
 ```
 
-The model is not stored in Git. For source CLI usage, point the process at a compatible local model snapshot:
+Git excludes model weights. Set up the [local models and shared aligner](docs/development/qwen_asr.md) before running inference. Point the CLI at the directory containing all model folders. Keep the environment variable name even after upgrading.
 
 ```powershell
-$env:WHISPER_SUBTITLE_MODEL_DIR = "D:\models\large-v3-turbo"
-```
-
-The packaged desktop resolves its model from the packaged resource layout; the environment variable above is primarily for source CLI and Worker development. The environment check reports missing Python packages and model path problems before transcription starts. Inference hardware is selected automatically when a task starts and the resolved device is recorded with the task:
-
-```powershell
+$env:WHISPER_SUBTITLE_MODEL_DIR = "$PWD\models\huggingface"
 python -m whisper_subtitle check
 ```
+
+The check verifies import availability and local model structure. Test real media to confirm GPU readiness.
 
 ## Usage
 
 ### Command line
 
-```powershell
-# Transcribe one file using the Chinese anti-hallucination preset
-whisper-subtitle transcribe "D:\media\lecture.mp4" --preset cn2
-
-# Transcribe a folder and write results below a chosen output directory
-whisper-subtitle transcribe "D:\media\course" --preset en2 --output "D:\transcripts"
-
-# Emit machine-readable JSON-lines progress
-whisper-subtitle transcribe "D:\media\interview.wav" --preset en --progress jsonl
-
-# Also create the desktop-oriented Markdown output
-whisper-subtitle transcribe "D:\media\interview.wav" --preset en --desktop
-```
-
-The same commands can be invoked without installing the console script:
+For a protected folder batch, preview first, then remove `--dry-run`. Use `--resume` with the same settings after an interruption. The portable CLI accepts the same options as `whisper` in the project environment.
 
 ```powershell
-python -m whisper_subtitle transcribe "input.mp4" --preset en2
+.\dist\Whisper\Whisper-CLI.exe transcribe "D:\media" -o "D:\results" --format md,srt --preserve-tree --preset cn2 --skip-existing --dry-run
+
+# In an activated project environment
+whisper transcribe "D:\media\lecture.mp4" --preset cn2 --format txt,srt -o "D:\results"
+whisper transcribe "D:\media\interview.wav" --model qwen3-asr-0.6b --preset en --format txt --progress jsonl
+python -m whisper_subtitle transcribe "input.mp4" --preset en2 --format md
 ```
 
-Legacy CLI calls can overwrite files and keep a source-side TXT copy. For protected folder batches use the portable console executable or the same flags with Python. Preview first, then remove `--dry-run`. Use `--resume` with the same settings after an interruption.
-
-```powershell
-.\dist\WhisperSubtitle\WhisperSubtitle-CLI.exe transcribe "D:\media" -o "D:\results" --format md,srt --preserve-tree --preset cn2 --skip-existing --dry-run
-```
+Using `--format` opts into explicit batch output policies. Older calls such as `whisper transcribe input.wav` can overwrite files and keep an additional source-side TXT copy.
 
 See the [automation guide](docs/automation.md) for foreground `watch`, local stdio `mcp`, output policies, permissions and troubleshooting.
 
-Desktop output offers **source** (beside each media file), **folders** (TXT/Markdown in `Text`, subtitles in `SRT`), or **custom** (directly in the chosen folder). Overwrite confirmation applies to old files on disk. Different media in one batch and queued/running tasks cannot reserve the same output, even with overwrite enabled; choose automatic renaming or a different destination. Automatic renaming avoids both existing files and reserved targets, using the same suffix across a media file's formats. Skip records skipped media without counting old files as generated output.
+Desktop output offers **source** (beside each media file), **folders** (TXT/Markdown in `Text`, subtitles in `SRT`), or **custom** (directly in the chosen folder). Overwrite confirmation applies to old files on disk. Different media in one batch and queued/running tasks cannot reserve the same output, even with overwrite enabled. Choose automatic renaming or a different destination. Automatic renaming avoids both existing files and reserved targets, using the same suffix across a media file's formats. Skip records skipped media without counting old files as generated output.
 
-Whisper decoding diagnostics identify segments that trigger review rules; zero flagged segments means the rules were evaluated, not that recognition is guaranteed correct. Qwen does not provide these Whisper probability/temperature metrics, so its task details show that the metrics are unavailable, including for older Qwen history with zero-valued diagnostic objects. Language and terminology checks remain available independently.
+Qwen provides language and terminology checks. It does not report decoding probabilities or temperature fallback metrics. SRT timing is supported for 11 of the 30 recognition languages. See [model capabilities](docs/development/qwen_asr.md#参数和硬件).
 
 ### Desktop application
 
@@ -144,7 +120,7 @@ corepack pnpm desktop:build
 This command produces a developer acceptance executable at:
 
 ```text
-apps/desktop/src-tauri/target/release/whisper-subtitle-desktop.exe
+apps/desktop/src-tauri/target/release/whisper-desktop.exe
 ```
 
 That Cargo path is not the final application package. A complete user-facing build is always assembled directly under `dist/` as described below.
@@ -186,7 +162,7 @@ corepack pnpm e2e
 
 The frontend's Vite/Playwright loopback server exists only for development and tests. It is not part of the production runtime. The Tauri host keeps `connect-src 'none'` in its production CSP, and the Worker communicates over controlled stdin/stdout JSON-lines rather than an HTTP endpoint.
 
-GitHub Actions runs repository/catalog/style checks, Web checks/build, model-free Python tests (including Python 3.10), Rust Host checks on Windows, and browser E2E on push/PR/manual dispatch. Hosted CI does not certify Windows 11 desktop behavior, GPU/model inference, or frozen releases; see [CI and real acceptance commands](docs/development/continuous_integration.md).
+GitHub Actions runs repository/catalog/style checks, Web checks/build, model-free Python tests (including Python 3.10), Rust Host checks on Windows, and browser E2E on push/PR/manual dispatch. Hosted CI does not certify Windows 11 desktop behavior, GPU/model inference, or frozen releases. See [CI and real acceptance commands](docs/development/continuous_integration.md).
 
 ## Windows packaging
 
@@ -196,14 +172,16 @@ Build the complete portable directory (ZIP is optional):
 corepack pnpm release:build
 ```
 
-The two user-facing artifacts are deliberately shallow:
+The portable build produces these entries.
 
 ```text
-dist/WhisperSubtitle/WhisperSubtitle.exe
-dist/WhisperSubtitle.sha256
+dist/Whisper/Whisper.exe
+dist/Whisper/Whisper-CLI.exe
+dist/Whisper/_internal/
+dist/Whisper.sha256
 ```
 
-The directory contains the complete runtime. Generate a ZIP for distribution with `corepack pnpm release:archive`, or build both with `corepack pnpm release:build:archive`. Successful builds remove their temporary environments and staged copies; `corepack pnpm workspace:finish` clears remaining build caches and old releases after task verification. Technical Worker, CUDA, model, manifest, and SBOM files are grouped below `WhisperSubtitle/_internal/`; do not distribute the raw executable from Cargo `target/`. To additionally create the offline current-user NSIS medium under `dist/installer/`, run `corepack pnpm release:build:installer`. Target machines do not need Python, Node.js, or Rust, but they still need Windows 11, WebView2, and a compatible NVIDIA GPU/driver. See [the release guide](tools/release/README.md).
+The directory contains the complete runtime. Generate a ZIP for distribution with `corepack pnpm release:archive`, or build both with `corepack pnpm release:build:archive`. Successful builds remove their temporary environments and staged copies. `corepack pnpm workspace:finish` clears remaining build caches and old releases after task verification. Technical Worker, CUDA, model, manifest, and SBOM files are grouped below `Whisper/_internal/`. Do not distribute the raw executable from Cargo `target/`. To additionally create the offline current-user NSIS medium under `dist/installer/`, run `corepack pnpm release:build:installer`. Target machines do not need Python, Node.js or Rust. See [the release guide](tools/release/README.md).
 
 ## Repository layout
 
@@ -237,15 +215,15 @@ Local models, virtual environments, caches, generated build output, and local Ag
 
 [本机批量转录指南](docs/automation.md)介绍便携 CLI、只读预演、断点恢复、目录监听与 Codex MCP 配置。[课程整理模板](docs/codex-course-notes.md)仅在获得正文授权后分段读取结果，由客户端另存笔记。
 
-WhisperSubtitle 是面向 Windows 11 x64 的本地离线字幕转录工具。它使用 Tauri 2 + React/TypeScript 构建桌面界面，使用常驻 Python Worker 调用 `faster-whisper`/CTranslate2 或 Qwen3-ASR/PyTorch 推理，并输出 TXT、Markdown 和带真实片段时间戳的 SRT。
+Whisper 面向 Windows 11 x64，在本机将音视频转成 TXT、Markdown 和 SRT。完整便携版直接打开 `dist/Whisper/Whisper.exe`，命令行入口为同目录下的 `Whisper-CLI.exe`。复制时保留整个目录。
 
-程序在本机转录，生产桌面不启动 localhost 服务，也不依赖账号或后端。授权 AI 客户端读取结果时需另行确认其数据处理方式。运行时需要本地 Whisper 模型；目标发布环境还需要兼容的 NVIDIA 驱动/GPU。
+默认识别模型是 Qwen3-ASR 1.7B，也可选较小的 0.6B。两档共享 ForcedAligner 0.6B。识别支持 30 种语言，SRT 逐词对齐支持其中 11 种。CPU 使用 FP32，兼容的 NVIDIA 显卡可使用 CUDA。详见[本地模型与推理说明](docs/development/qwen_asr.md)。
 
-四种预设为：`cn` 中文标准、`cn2` 中文防幻觉、`en` 英文标准、`en2` 英文防幻觉。CLI、桌面界面和 Web 参数展示都从 `src/whisper_subtitle/domain/presets.py` 的同一注册表派生，避免界面参数与实际推理参数漂移。
+四种预设为 `cn` 中文标准、`cn2` 中文防幻觉、`en` 英文标准和 `en2` 英文防幻觉。各预设默认自动识别语言，区别在于后处理和排版。桌面可选“跟随／文件夹／自定义”。覆盖只允许替换磁盘旧文件，不能绕过批内或活跃任务的输出占用。
 
-桌面提供模型与参数、硬件优化工作台，支持原有 Whisper 和本地 Qwen3-ASR 两档，默认仍为 Turbo。旧 CLI 保留原目录布局；桌面可选“跟随／文件夹／自定义”。覆盖只允许替换磁盘旧文件，不能绕过批内或活跃任务的输出占用。Qwen 未提供 Whisper 解码质量指标，详情明确说明不适用，保留语言与术语核查信息。
+升级前请阅读[迁移指南](docs/migration/legacy_entrypoints.md)。旧模型已下线，旧任务不会自动切换模型重跑。安装了本机 Codex 插件后，输入 `@Whisper` 并选中带应用图标的候选项，即可要求扫描目录或转录文件。向外部 AI 客户端提供转录正文前，请核对其数据处理方式。
 
-开发者可以先运行 `python -m whisper_subtitle check` 检查依赖、CUDA 和模型路径，再使用 `corepack pnpm desktop:dev` 启动桌面开发环境。普通 CI 与真实 GPU／冻结 Worker／正式 EXE 验收分别执行，见[持续集成说明](docs/development/continuous_integration.md)。
+开发者可先运行 `python -m whisper_subtitle check` 检查依赖和模型路径，再用 `corepack pnpm desktop:dev` 启动桌面开发环境。普通 CI 与真实 GPU、冻结 Worker、正式 EXE 验收分别执行，见[持续集成说明](docs/development/continuous_integration.md)。
 
 ## License
 

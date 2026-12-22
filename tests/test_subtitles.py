@@ -263,3 +263,48 @@ def test_application_writes_srt_without_using_transcript_layout(
         "1\n00:00:01,250 --> 00:00:03,500\nHello world.\n"
     )
     assert not (tmp_path / "Text" / "lesson.txt").exists()
+
+
+def test_colliding_word_cues_merge_within_capacity_without_losing_chinese_text():
+    segments = [
+        {"words": [{"word": "你好。", "start": 1, "end": 1}]},
+        {"words": [{"word": "世界。", "start": 1, "end": 2.25}]},
+    ]
+    cues = build_word_timed_subtitle_cues(segments, "chinese_standard")
+    assert [(cue.start, cue.end, cue.lines) for cue in cues] == [(1, 2.25, ("你好。世界。",))]
+
+
+def test_identical_word_starts_that_cannot_merge_are_ordered_in_milliseconds():
+    segments = [{"words": [{"word": text, "start": 1.0001, "end": 1.0002}]}
+                for text in ("testing.", "another.", "example.")]
+    cues = build_word_timed_subtitle_cues(
+        segments, "english_standard", SubtitleOptions(max_characters_per_line=8)
+    )
+    assert len(cues) == 3
+    assert all(round(c.end * 1000) > round(c.start * 1000) for c in cues)
+    assert all(a.end <= b.start for a, b in zip(cues, cues[1:]))
+
+
+@pytest.mark.parametrize(("first", "second", "expected"), [
+    ("Привет", "мир", "Привет мир"),
+    ("Café", "noir", "Café noir"),
+    ("안녕", "세계", "안녕 세계"),
+    ("今日", "は", "今日は"),
+    ("测试", "中文", "测试中文"),
+])
+def test_short_cues_at_window_boundary_keep_multilingual_spacing(first, second, expected):
+    segments = [
+        {"words": [{"word": first, "start": 29.5, "end": 30}]},
+        {"words": [{"word": second, "start": 30, "end": 30.5}]},
+    ]
+    cues = build_word_timed_subtitle_cues(segments, "chinese_standard")
+    assert [cue.lines for cue in cues] == [(expected,)]
+
+
+def test_short_english_groups_reflow_at_measured_edges_without_merging_a_pause():
+    segments = [{"words": [{"word": text, "start": start, "end": end}]} for text, start, end in (
+        ("hello.", .08, .56), ("This is a", .96, 1.52), ("whisper", 1.60, 2),
+    )]
+    cues = build_word_timed_subtitle_cues(segments, "chinese_standard")
+    assert len(cues) == 2
+    assert (cues[1].start, cues[1].end, cues[1].lines) == (.96, 2, ("This is a whisper",))

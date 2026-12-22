@@ -21,7 +21,7 @@ from ..domain.transcription import (
     TranscriptionInfo,
 )
 from ..paths import ModelLocation
-from .audio_chunks import SAMPLE_RATE, decode_media, speech_windows
+from .audio_chunks import SAMPLE_RATE, decode_media, retry_boundary, speech_windows
 from ..domain.execution import HardwareInfo
 from .torch_hardware import load_torch
 
@@ -52,7 +52,7 @@ class QwenASREngine:
             model_class = transformers.Qwen3ASRForConditionalGeneration
             processor_class = transformers.Qwen3ASRProcessor
         except (ImportError, AttributeError) as exc:
-            raise RuntimeError("请安装 whisper_subtitle[qwen]，需要配套的 Transformers 5.17.0。") from exc
+            raise RuntimeError("请安装 项目依赖，需要配套的 Transformers 5.17.0。") from exc
         if hardware.compute_type not in {"float16", "bfloat16", "float32"}:
             raise ValueError(f"Qwen 不支持计算精度 {hardware.compute_type}")
         processor = processor_class.from_pretrained(path, local_files_only=True)
@@ -138,8 +138,17 @@ class QwenASREngine:
         if cancelled is not None:
             torch = self._torch
             class CancelRequested(self._transformers.StoppingCriteria):
+                # The generation loop polls once per token. Reuse the negative
+                # mask within this generate() call, without caching the decision.
+                running = None
+
                 def __call__(self, input_ids, scores, **kwargs):
-                    return torch.full((input_ids.shape[0],), cancelled(), dtype=torch.bool, device=input_ids.device)
+                    size = input_ids.shape[0]
+                    if cancelled():
+                        return torch.full((size,), True, dtype=torch.bool, device=input_ids.device)
+                    if self.running is None or self.running.shape[0] != size:
+                        self.running = torch.full((size,), False, dtype=torch.bool, device=input_ids.device)
+                    return self.running
             generation_options["stopping_criteria"] = self._transformers.StoppingCriteriaList([CancelRequested()])
         stage = "first_generate_host"
         if timings is not None:
@@ -270,6 +279,7 @@ class QwenASREngine:
                     f"{exc}；音频 {start / SAMPLE_RATE:.3f}"
                     f"–{end / SAMPLE_RATE:.3f} 秒已达自动拆分重试下限，未输出截断内容"
                 ) from exc
+            midpoint = retry_boundary(audio, start, end, _MIN_RETRY_WINDOW_SAMPLES)
             token_limited = isinstance(exc, QwenTokenLimitError)
             if timings is not None:
                 if token_limited:

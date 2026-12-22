@@ -27,7 +27,7 @@ export function PersonalHome() {
             <span>本地工作台</span>
           </div>
         </header>
-        <p className="personal-intro">个人主页与 Whisper Subtitle Desk 的本地入口。</p>
+        <p className="personal-intro">个人主页与 Whisper 的本地入口。</p>
         <dl className="personal-contact-list">
           <div>
             <dt>E-MAIL</dt>

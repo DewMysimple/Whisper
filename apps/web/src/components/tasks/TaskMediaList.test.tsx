@@ -65,7 +65,7 @@ it('follows media inside its scroll container and respects manual browsing', () 
     title: 'batch',
     sourceCount: 2,
     presetId: 'cn',
-    modelId: 'large-v3-turbo',
+    modelId: 'qwen3-asr-1.7b',
     isCustom: false,
     status: 'running',
     progress: 40,

@@ -1,4 +1,4 @@
-"""PyTorch capability discovery, isolated from the existing CTranslate2 path."""
+"""PyTorch capability discovery for local inference."""
 
 from __future__ import annotations
 
@@ -10,17 +10,13 @@ from typing import Any
 
 from ..domain.execution import normalize_execution_settings
 from ..domain.execution import HardwareInfo
-from .cuda_runtime import configure_cuda_runtime
 
 
 def load_torch() -> Any:
-    # Both backends share this process. Register/preload the CUDA wheel before
-    # Torch loads its bundled DLLs, so a later Whisper task sees a matched pair.
-    configure_cuda_runtime()
     try:
         return importlib.import_module("torch")
     except (ImportError, OSError) as exc:
-        raise RuntimeError("Qwen 运行库不可用，请安装 whisper_subtitle[qwen] 或使用含 Qwen 的配套 Worker。") from exc
+        raise RuntimeError("Qwen 运行库不可用，请安装 项目依赖 或使用含 Qwen 的配套 Worker。") from exc
 
 
 class TorchHardwareDetector:

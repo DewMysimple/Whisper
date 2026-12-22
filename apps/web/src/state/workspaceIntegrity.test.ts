@@ -16,7 +16,7 @@ const TASK: TaskSnapshot = {
   title: 'lesson.wav',
   sourceCount: 2,
   presetId: 'cn2',
-  modelId: 'large-v3-turbo',
+  modelId: 'qwen3-asr-1.7b',
   isCustom: false,
   status: 'running',
   progress: 20,

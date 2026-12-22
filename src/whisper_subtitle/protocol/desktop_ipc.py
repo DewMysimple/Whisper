@@ -11,6 +11,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any, TypeAlias
 
+from ..domain.contracts import RECOGNITION_STRATEGIES
 from ..domain.models import SUPPORTED_MODEL_IDS
 
 
@@ -92,10 +93,8 @@ FrozenJson: TypeAlias = (
 
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _PRESET_IDS = frozenset({"cn", "cn2", "en_v1", "en_v2"})
-_RECOGNITION_STRATEGIES = frozenset(
-    {"stable_primary", "mixed_zh_en", "zh_detail_review"}
-)
-_MODEL_IDS = frozenset(SUPPORTED_MODEL_IDS)
+_RECOGNITION_STRATEGIES = tuple(RECOGNITION_STRATEGIES)
+_MODEL_IDS = SUPPORTED_MODEL_IDS
 _INPUT_KINDS = frozenset({"file", "directory"})
 _INPUT_ORIGINS = frozenset({"dialog", "drop", "paste", "manual"})
 _OUTPUT_MODES = frozenset({"compatibility", "custom", "source", "folders"})
@@ -185,10 +184,8 @@ from .desktop_ipc_validation import (
     _require_path_array,
     _require_version,
     _validate_command_params,
-    _validate_detail_candidates,
     _validate_event_data,
     _validate_hotword_audit,
-    _validate_language_regions,
     _validate_output_target,
     _validate_parameter_overrides,
     _validate_quality_diagnostics,

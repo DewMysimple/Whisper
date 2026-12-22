@@ -135,7 +135,7 @@ describe('desktop workspace', () => {
     const checklist = screen.getByLabelText('执行前清单');
     expect(checklist).toHaveTextContent('版本与模型');
     expect(checklist).toHaveTextContent('英文转录');
-    expect(checklist).toHaveTextContent('Large V3 Turbo');
+    expect(checklist).toHaveTextContent('Qwen3-ASR 1.7B');
     expect(checklist).toHaveTextContent('媒体信息0 个媒体0 项输入来源 · 00:00 · 0 秒');
     expect(checklist).toHaveTextContent('输出策略TXT跟随每个媒体文件');
     expect(checklist).toHaveTextContent('执行方式原声转录完成后无操作本地 Worker 已就绪');

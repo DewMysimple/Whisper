@@ -73,7 +73,7 @@ describe('WorkerLogsView', () => {
   it('copies and exports original mixed-language lines including whitespace and unstructured errors', async () => {
     const user = userEvent.setup();
     const logs = [
-      '[2026-09-20 15:16:52] [MODEL] 模型已就绪 · Large V3 Turbo',
+      '[2026-09-20 15:16:52] [MODEL] 模型已就绪 · Qwen3-ASR 1.7B',
       '  File "D:\\媒体\\会议 记录.wav", line 42\n\t设备错误 <unknown>',
     ];
     useWorkspace.setState({ logs });

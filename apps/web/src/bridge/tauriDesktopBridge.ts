@@ -252,7 +252,7 @@ export class TauriDesktopBridge implements DesktopBridge {
       String(now.getMinutes()).padStart(2, '0'),
       String(now.getSeconds()).padStart(2, '0'),
     ].join('');
-    const defaultPath = await join(await desktopDir(), `WhisperSubtitle-WorkerLog-${stamp}.txt`);
+    const defaultPath = await join(await desktopDir(), `Whisper-WorkerLog-${stamp}.txt`);
     const selected = await save({
       title: '导出 Worker 日志',
       defaultPath,
@@ -325,7 +325,7 @@ export class TauriDesktopBridge implements DesktopBridge {
     return this.showAppNotification(
       'power',
       `总耗时 ${elapsed} · 60 秒后关机`,
-      '点击通知返回 WhisperSubtitle，可取消本次关机。',
+      '点击通知返回 Whisper，可取消本次关机。',
       UserAttentionType.Critical,
     );
   }

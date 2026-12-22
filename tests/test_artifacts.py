@@ -93,7 +93,7 @@ def test_parameter_snapshot_matches_benchmark(preset_name):
     assert snapshot["model"] == baseline["model"]
     assert snapshot["params"] == baseline["params"]
     effective = derive_preset(
-        get_preset_by_cli_alias(preset_name).id, {}, model_id="large-v3-turbo"
+        get_preset_by_cli_alias(preset_name).id, {}, model_id="qwen3-asr-1.7b"
     )
     assert snapshot["params"] == effective.transcription_options()
     assert snapshot["postprocess"] == baseline["postprocess"]

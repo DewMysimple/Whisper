@@ -5,7 +5,6 @@ import type { ExecutionOptions, HardwareCapabilities } from '../contracts/deskto
 import { EXECUTION_RULES, executionDevice, executionProblem } from '../state/executionOptions';
 import { formatResolvedHardware } from '../state/hardware';
 import { errorMessage } from '../state/workspaceDraft';
-import { isQwenModel } from '../data/models';
 import { useWorkspace } from '../state/workspace';
 import { Button } from './Button';
 import { RoundedSelect } from './RoundedSelect';
@@ -16,8 +15,7 @@ import './hardware-optimization.css';
 const SCHEMES = [
   { id: 'auto', label: 'AUTO', title: '自动选择', description: '沿用默认设备与精度' },
   { id: 'gpu', label: 'GPU', title: 'GPU 加速', description: 'CUDA · 优先半精度' },
-  { id: 'compact', label: 'VRAM', title: '节省显存', description: 'CUDA · INT8 混合精度' },
-  { id: 'cpu', label: 'CPU', title: 'CPU 推理', description: 'CPU · INT8 量化' },
+  { id: 'cpu', label: 'CPU', title: 'CPU 推理', description: 'CPU · FP32 精度' },
 ] as const;
 
 function ThreadControl({
@@ -76,7 +74,6 @@ function ThreadControl({
 
 export function HardwareView() {
   const modelId = useWorkspace((state) => state.selectedModelId);
-  const qwen = isQwenModel(modelId);
   const options = useWorkspace((state) => state.executionOptions);
   const setOptions = useWorkspace((state) => state.setExecutionOptions);
   const model = useWorkspace((state) => state.model);
@@ -125,16 +122,7 @@ export function HardwareView() {
     const device =
       id === 'cpu' ? capabilities?.devices.find((item) => item.device === 'cpu') : gpuDevices[0];
     if (!device) return null;
-    const preferred =
-      id === 'compact'
-        ? ['int8_float16', 'int8_float32', 'int8']
-        : id === 'cpu'
-          ? qwen
-            ? ['float32']
-            : ['int8', 'int8_float32']
-          : qwen
-            ? ['bfloat16', 'float16', 'float32']
-            : ['float16', 'float32'];
+    const preferred = id === 'cpu' ? ['float32'] : ['bfloat16', 'float16', 'float32'];
     const precision = preferred.find((item) => device.computeTypes.includes(item));
     if (!precision) return null;
     return {
@@ -165,13 +153,7 @@ export function HardwareView() {
                 key={scheme.id}
                 label={scheme.label}
                 value={scheme.title}
-                description={
-                  next || loading
-                    ? qwen && scheme.id === 'cpu'
-                      ? 'CPU · FP32 精度'
-                      : scheme.description
-                    : '当前模型或设备不支持'
-                }
+                description={next || loading ? scheme.description : '当前模型或设备不支持'}
                 selected={selected}
                 disabled={loading || next === null}
                 onClick={() => {
@@ -316,11 +298,7 @@ export function HardwareView() {
                   })) ?? []),
               ]}
             />
-            <small>
-              {qwen
-                ? 'Qwen 可使用 GPU 的 BF16／FP16／FP32，CPU 使用 FP32；当前不支持 INT8。'
-                : 'FP16 适用于支持半精度的 GPU；INT8 混合精度可降低内存或显存需求，识别结果可能略有差异。'}
-            </small>
+            <small>GPU 自动选择时优先 BF16，其次 FP16 或 FP32。CPU 使用 FP32。</small>
           </div>
         </section>
         <section

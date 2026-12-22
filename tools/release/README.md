@@ -3,8 +3,8 @@
 The release pipeline keeps compiler output and user delivery separate:
 
 - `build/release/` is disposable intermediate state (fresh Python environment, PyInstaller work, stage files and generated Tauri config).
-- `dist/WhisperSubtitle/` is the complete, directly runnable portable application.
-- `dist/WhisperSubtitle.zip` is generated only on request, with the portable folder contents at the ZIP root.
+- `dist/Whisper/` is the complete, directly runnable portable application.
+- `dist/Whisper.zip` is generated only on request, with the portable folder contents at the ZIP root.
 - `dist/installer/` is created only by the explicit installer command.
 
 The raw Cargo executable below `apps/desktop/src-tauri/target/release/` is a developer artifact and is not a complete delivery package.
@@ -17,7 +17,7 @@ From the repository root:
 corepack pnpm release:build
 ```
 
-On Windows, double-click the repository-root `buildStart.cmd` for the same portable build. The window stays open to show the result. It builds the current local source tree and refreshes `dist/WhisperSubtitle/` and `dist/WhisperSubtitle.sha256`.
+On Windows, double-click the repository-root `buildStart.cmd` for the same portable build. The window stays open to show the result. It builds the current local source tree and refreshes `dist/Whisper/` and `dist/Whisper.sha256`.
 
 For a browser UI preview on a machine that does not package desktop releases, use `runStart.cmd`. A Git checkout does not include local Python environments, model weights or `dist/`; those are ignored artifacts. Their absence on another development machine does not mean workspace cleanup deleted them.
 
@@ -51,18 +51,15 @@ To distribute only Qwen3-ASR 1.7B and its required timestamp aligner from the cu
 corepack pnpm release:archive -ModelId qwen3-asr-1.7b
 ```
 
-This creates `dist/WhisperSubtitle-qwen3-asr-1.7b.zip` and its separate `.sha256` without replacing the complete portable directory. The selected package excludes Whisper weights and Qwen3-ASR 0.6B, retains the shared ForcedAligner 0.6B, and includes model-specific instructions. The application still starts with its existing default: select Qwen3-ASR 1.7B in “模型与参数” before the first task. The runtime and model catalog are unchanged. A declared `modelIds` inventory in the derived manifest validates the selected model and its companion against the canonical model registry; manifests without that field keep the standard Turbo requirement.
+This creates `dist/Whisper-qwen3-asr-1.7b.zip` and its separate `.sha256` without replacing the complete portable directory. The selected package contains Qwen3-ASR 1.7B and ForcedAligner 0.6B. The application defaults to 1.7B. When distributing the smaller ASR model with `-ModelId qwen3-asr-0.6b`, choose that model in “模型与参数” or pass `--model qwen3-asr-0.6b` on the command line. The derived manifest validates the declared `modelIds` and their companions against the canonical registry. Standard manifests require the complete set of ASR models and companions.
 
 The derived directory under `build/release-selected/` remains available for EXE and real-model validation. Run `workspace:finish` after acceptance to remove it. The explicitly requested selected-model ZIP and its checksum remain in `dist/`.
 
 Use `corepack pnpm release:build:archive` (or `buildStart.cmd -IncludeArchive`) to build with a ZIP. At the end of a completed maintenance task, `corepack pnpm workspace:finish` verifies the current directory and removes generated build/test caches, old dated release backups and the optional ZIP. Models, the development environment and the current runnable directory are preserved.
 
-The default Worker includes Whisper and Qwen3-ASR. It bundles Turbo plus any complete local Qwen ASR bundles and their shared ForcedAligner. Qwen adds the PyTorch CUDA and Transformers runtime; the initial dependency download and final package are substantially larger. Model files must already be present: the application does not download them.
+The Worker uses PyTorch CUDA and Transformers for Qwen3-ASR. The standard release requires both Qwen3-ASR models (1.7B and 0.6B) and their shared ForcedAligner 0.6B. The builder reads the local snapshots, validates their architectures and copies the shared aligner once. The application never downloads model files.
 
 ```powershell
-# Original Whisper runtime only
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/build.ps1 -WhisperOnly
-
 # Separate validation package while the current portable app is running
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/build.ps1 -OutputRoot "$PWD/dist/qwen-validation"
 ```
@@ -71,24 +68,24 @@ With `-KeepBuild`, `tools/release/assemble.ps1` can reuse the prepared `build/re
 
 ```text
 dist/
-├── WhisperSubtitle/
-│   ├── WhisperSubtitle.exe
-│   ├── WhisperSubtitle-CLI.exe
+├── Whisper/
+│   ├── Whisper.exe
+│   ├── Whisper-CLI.exe
 │   ├── 使用说明.md
 │   └── _internal/
 │       ├── worker/
-│       │   ├── whisper-subtitle-worker.exe
+│       │   ├── whisper-worker.exe
 │       │   └── _internal/
-│       ├── models/                 # Turbo and available Qwen bundles
+│       ├── models/                 # both ASR models and one shared aligner
 │       ├── distribution/
 │       │   ├── README.md
 │       │   └── sbom-python.cdx.json
 │       └── release-manifest.json
-├── WhisperSubtitle.zip             # optional, on request
-└── WhisperSubtitle.sha256
+├── Whisper.zip             # optional, on request
+└── Whisper.sha256
 ```
 
-Launch `WhisperSubtitle.exe` for the desktop or `WhisperSubtitle-CLI.exe` for headless commands. Both frozen entry points share one runtime and model tree. The technical runtime is deliberately grouped under `_internal`; the EXE must not be separated from that directory. Neither the folder nor the ZIP needs Python, Node.js or Rust on the target machine.
+Launch `Whisper.exe` for the desktop or `Whisper-CLI.exe` for headless commands. Both frozen entry points share one runtime and model tree. The technical runtime is deliberately grouped under `_internal`; the EXE must not be separated from that directory. Neither the folder nor the ZIP needs Python, Node.js or Rust on the target machine.
 
 ## Optional offline installer
 
@@ -102,17 +99,17 @@ The extra output is isolated below `dist/installer/`:
 
 ```text
 installer/
-├── WhisperSubtitle-Setup.exe
+├── Whisper-Setup.exe
 ├── 使用说明.md
 └── _internal/
-    ├── models/large-v3-turbo/
+    ├── models/                     # same model set as the standard release
     ├── distribution/
     │   ├── MicrosoftEdgeWebView2RuntimeInstallerX64.exe
     │   └── sbom-python.cdx.json
     └── release-manifest.json
 ```
 
-Keep the installer executable beside its complete `_internal` directory. Release assembly validates the WebView2 installer's Microsoft signature; the guarded NSIS hook checks that the adjacent prerequisites are present, installs WebView2 without a network request, and copies the model into the installed application's `_internal/models/` directory.
+Keep the installer executable beside its complete `_internal` directory. Release assembly validates the WebView2 installer's Microsoft signature; the guarded NSIS hook checks that the adjacent prerequisites are present, installs WebView2 without a network request, and copies the models into the installed application's `_internal/models/` directory.
 
 The build uses a valid Microsoft-signed `MicrosoftEdgeWebView2RuntimeInstallerX64.exe` already present in Tauri's local cache. On a clean build machine, download the official x64 offline installer first and pass it explicitly:
 
@@ -124,10 +121,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/build.ps1 `
 
 ## Runtime and model policy
 
-- Windows 11 x64, a compatible NVIDIA GPU/driver and sufficient disk space remain external prerequisites.
-- The portable package contains the desktop host, PyInstaller `onedir` Worker, CUDA user-mode dependencies, a direct `large-v3-turbo` snapshot and locally installed Qwen bundles unless `-WhisperOnly` is selected.
+- Windows 11 x64, WebView2 and sufficient disk space are required. CPU inference uses FP32. GPU acceleration requires a compatible NVIDIA GPU and driver.
+- The portable package contains the desktop host, PyInstaller `onedir` Worker, CUDA user-mode dependencies, Qwen3-ASR, ForcedAligner and the Silero VAD sequence model.
 - WebView2 uses the Evergreen runtime. The optional installer medium carries Microsoft's signed x64 offline installer in `_internal/distribution/`; Tauri bundling performs no prerequisite download. The portable application expects the Windows 11 runtime to be present.
-- The Rust Host launches only `_internal/worker/whisper-subtitle-worker.exe` without a shell and injects the packaged `_internal/models` path. Desktop IPC remains stdin/stdout JSONL.
+- The Rust Host launches only `_internal/worker/whisper-worker.exe` without a shell and injects the packaged `_internal/models` path. Desktop IPC remains stdin/stdout JSONL.
 - Application preferences and WebView data remain in the current Windows user's profile; copying the portable directory does not copy prior settings or output paths.
 
 ## Signing

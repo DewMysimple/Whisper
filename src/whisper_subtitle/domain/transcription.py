@@ -8,8 +8,6 @@ from dataclasses import dataclass, field
 from time import monotonic
 from typing import Any, Protocol, runtime_checkable
 
-from .mixed_language import LanguageDetectionRegion
-
 
 class TranscriptionCancelled(RuntimeError):
     """Internal cooperative cancellation, never a successful partial result."""
@@ -84,18 +82,3 @@ class TranscriptionEngine(Protocol):
 class CancellableTranscriptionEngine(TranscriptionEngine, Protocol):
     def transcribe_cancellable(self, media_path: str, *, cancelled: Callable[[], bool], **options: Any) -> tuple[Iterable[Any], Any]:
         """Optional internal capability; cancellation is not a preset option."""
-
-@runtime_checkable
-class LanguageRegionDetector(TranscriptionEngine, Protocol):
-    """Optional secondary-recognition capability provided by Whisper."""
-
-    def detect_language_regions(
-        self,
-        media_path: str,
-        *,
-        max_speech_duration_s: float,
-        min_silence_duration_ms: int,
-        speech_pad_ms: int = 200,
-        cancelled: Callable[[], bool] | None = None,
-    ) -> list[LanguageDetectionRegion]:
-        """Detect real per-speech-region language probabilities."""

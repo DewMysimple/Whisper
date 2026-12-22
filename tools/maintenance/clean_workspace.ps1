@@ -63,22 +63,22 @@ foreach ($relativeSearchRoot in @("src", "tests", "wiki-memory\工具")) {
 
 if ($PruneReleases) {
     $distRoot = Join-Path $repositoryRoot "dist"
-    $applicationRoot = Join-Path $distRoot "WhisperSubtitle"
+    $applicationRoot = Join-Path $distRoot "Whisper"
     $manifest = Join-Path $applicationRoot "_internal\release-manifest.json"
     if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
         throw "A current portable release manifest is required before pruning releases."
     }
     if ($Apply) {
-        $checksumPath = Join-Path $distRoot "WhisperSubtitle.sha256"
+        $checksumPath = Join-Path $distRoot "Whisper.sha256"
         $null = Assert-GeneratedPath -Path $checksumPath -RepositoryRoot $repositoryRoot -AllowedRoots @($checksumPath)
         & python (Join-Path $repositoryRoot "tools\release\generate_release_manifest.py") $applicationRoot $manifest --verify
         if ($LASTEXITCODE -ne 0) { throw "Current release verification failed; nothing was removed." }
     }
     Get-ChildItem -LiteralPath $distRoot -Force | Where-Object {
-        $_.Name -match '^WhisperSubtitle\.previous-[0-9]{8}(\.(zip|sha256))?$'
+        $_.Name -match '^Whisper\.previous-[0-9]{8}(\.(zip|sha256))?$'
     } | ForEach-Object { $candidatePaths.Add($_.FullName) }
-    if (-not $KeepArchive -and (Test-Path -LiteralPath (Join-Path $distRoot "WhisperSubtitle.zip"))) {
-        $candidatePaths.Add((Join-Path $distRoot "WhisperSubtitle.zip"))
+    if (-not $KeepArchive -and (Test-Path -LiteralPath (Join-Path $distRoot "Whisper.zip"))) {
+        $candidatePaths.Add((Join-Path $distRoot "Whisper.zip"))
     }
 }
 
@@ -111,9 +111,9 @@ foreach ($targetPath in $safeTargets) {
 }
 
 if ($PruneReleases -and -not $KeepArchive) {
-    $checksum = Join-Path $repositoryRoot "dist\WhisperSubtitle.sha256"
+    $checksum = Join-Path $repositoryRoot "dist\Whisper.sha256"
     if (Test-Path -LiteralPath $checksum) {
-        $remaining = @(Get-Content -LiteralPath $checksum | Where-Object { $_ -notmatch '  WhisperSubtitle\.zip$' })
+        $remaining = @(Get-Content -LiteralPath $checksum | Where-Object { $_ -notmatch '  Whisper\.zip$' })
         $remaining | Set-Content -LiteralPath $checksum -Encoding ascii
     }
 }

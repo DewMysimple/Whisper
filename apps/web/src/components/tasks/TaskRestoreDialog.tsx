@@ -1,6 +1,6 @@
 import type { TaskSnapshot } from '../../contracts/desktop';
 import { getModelLabel } from '../../data/models';
-import { getPreset, transcriptionTaskLabel } from '../../data/presets';
+import { getPreset, historicalTaskLabel } from '../../data/presets';
 import { useWorkspace } from '../../state/workspace';
 import { ConfirmDialog } from '../ConfirmDialog';
 export function TaskRestoreDialog({
@@ -42,7 +42,7 @@ export function TaskRestoreDialog({
           </div>
           <div>
             <dt>任务类型</dt>
-            <dd>{transcriptionTaskLabel(task.draft?.effectiveParameters.task)}</dd>
+            <dd>{historicalTaskLabel(task.draft?.effectiveParameters)}</dd>
           </div>
           <div>
             <dt>推理模型</dt>

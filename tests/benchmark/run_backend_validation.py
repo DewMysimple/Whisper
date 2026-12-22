@@ -1,4 +1,4 @@
-"""Real offline Worker regression across Qwen/Whisper model transitions.
+"""Real offline Worker regression across Qwen model transitions.
 
 Run explicitly, never as part of the unit suite. All generated media and outputs
 stay under --output-dir. The fixed source audio and old goldens remain read-only.
@@ -31,14 +31,23 @@ else:
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def write_retry_fixture(source: Path, target: Path) -> None:
+    """Offset the midpoint into the second sentence with trailing silence."""
+    from whisper_subtitle.infrastructure.audio_chunks import SAMPLE_RATE, decode_media
+
+    samples = (decode_media(str(source)) * 32768).astype("<i2").tobytes()
+    with wave.open(str(target), "wb") as wav:
+        wav.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
+        wav.writeframes(samples + bytes(SAMPLE_RATE // 4 * 2) + samples + bytes(SAMPLE_RATE * 8 // 5 * 2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--model-dir", required=True, type=Path)
     parser.add_argument("--worker-executable", type=Path)
     parser.add_argument("--cancel-qwen", action="store_true", help="Cancel three real Qwen tasks, then verify model reuse")
-    parser.add_argument("--qwen-first", action="store_true",
-                        help="Exercise Qwen startup before any Whisper CUDA initialization")
+    parser.add_argument("--check-retry", action="store_true", help="Force both models to retry across a pause")
     args = parser.parse_args()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -50,6 +59,10 @@ def main() -> None:
     with wave.open(str(long_media), "wb") as wav:
         wav.setparams(params)
         wav.writeframes((frames + bytes(params.framerate * params.sampwidth * params.nchannels * 12)) * 3)
+
+    retry_media = output / "retry-chinese.wav"
+    if args.check_retry:
+        write_retry_fixture(source, retry_media)
 
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1",
                HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
@@ -84,21 +97,23 @@ def main() -> None:
     results = []
     try:
         assert receive()["event"] == "worker.ready"
-        cases = [("large-v3-turbo", "cn", source, False),
+        cases = [("qwen3-asr-1.7b", "cn", source, False),
                  ("qwen3-asr-1.7b", "cn", source, True),
                  ("qwen3-asr-1.7b", "en_v1", ROOT / "tests/fixtures/english_short.wav", True),
                  ("qwen3-asr-0.6b", "cn", long_media, True),
-                 ("large-v3-turbo", "cn2", source, False)]
-        if args.qwen_first:
-            cases = cases[1:] + cases[:1]
+                 ("qwen3-asr-1.7b", "cn2", source, False)]
+        if args.check_retry:
+            cases.insert(3, ("qwen3-asr-1.7b", "cn", retry_media, True))
+            cases.insert(5, ("qwen3-asr-0.6b", "cn", retry_media, True))
         for number, (model, preset, media, srt) in enumerate(cases):
             request = f"backend-{number}"
             target = output / request
+            overrides = {"vad_filter": False, "max_new_tokens": 23} if media == retry_media else {}
             started = time.monotonic()
             send(request, "transcription.start", {
                 "model_id":model,
                 "inputs":[{"path":str(media), "kind":"file", "origin":"manual"}],
-                "profile":{"base_preset_id":preset, "overrides":{}},
+                "profile":{"base_preset_id":preset, "overrides":overrides},
                 "output":{"mode":"custom", "root_directory":str(target),
                           "txt":{"enabled":True}, "markdown":{"enabled":True}, "srt":{"enabled":srt},
                           "subtitle":asdict(SubtitleOptions()),
@@ -136,8 +151,8 @@ def main() -> None:
             assert {p.suffix for p in paths} == ({".txt", ".md", ".srt"} if srt else {".txt", ".md"})
             assert all(p.is_file() and p.stat().st_size for p in paths)
             text = next(p for p in paths if p.suffix == ".txt").read_text(encoding="utf-8")
-            if model == "large-v3-turbo":
-                assert text == (ROOT / f"tests/golden/{preset}_real_output.txt").read_text(encoding="utf-8"), "Whisper golden changed"
+            if media == source:
+                assert text == (ROOT / f"tests/golden/{preset}_real_output.txt").read_text(encoding="utf-8"), "Qwen golden changed"
             if srt:
                 subtitle = next(p for p in paths if p.suffix == ".srt").read_text(encoding="utf-8")
                 times = re.findall(r"(\d\d):(\d\d):(\d\d),(\d\d\d)", subtitle)
@@ -146,6 +161,10 @@ def main() -> None:
                 if media == long_media:
                     assert seconds[-1] > 35, subtitle
                     assert text.count("今天天气很好") == 3, text
+                if media == retry_media:
+                    assert text.count("今天天气很好") == 2, text
+                    assert text.count("我们一起测试中文语音转录") == 2, text
+                    assert seconds[-1] > 9, subtitle
             results.append({"model":model, "preset":preset, "media":media.name,
                             "elapsed_seconds":round(time.monotonic()-started,3), "text":text,
                             "decoding_diagnostics_available":model in DECODING_DIAGNOSTIC_MODEL_IDS,
@@ -208,6 +227,14 @@ def main() -> None:
         reader.join(timeout=2)
         (output / "worker-stderr.log").write_text("".join(stderr), encoding="utf-8")
         (output / "events.json").write_text(json.dumps(observed, ensure_ascii=False, indent=2), encoding="utf-8")
+    if args.check_retry:
+        timing = [json.loads(line.split("INFO timing ", 1)[1]) for line in stderr
+                  if 'INFO timing {"stage":"transcription.file"' in line]
+        retried = {(row["request_id"], row["model_id"]) for row in timing
+                   if row["engine"]["token_retry_count"] > 0}
+        for number, (model, _, media, _) in enumerate(cases):
+            if media == retry_media:
+                assert (f"backend-{number}", model) in retried, f"Expected a real generation retry for {model}"
     (output / "backend-validation.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
 
 

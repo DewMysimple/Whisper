@@ -172,12 +172,12 @@ fn confirm_close_with_active_tasks(window: &tauri::Window) -> bool {
     };
 
     let message = std::ffi::OsStr::new(
-        "转录任务仍在执行或排队。\r\n\r\n关闭软件将终止当前任务和全部等待任务；已生成的输出文件会保留。\r\n\r\n确定关闭 WhisperSubtitle 吗？",
+        "转录任务仍在执行或排队。\r\n\r\n关闭软件将终止当前任务和全部等待任务；已生成的输出文件会保留。\r\n\r\n确定关闭 Whisper 吗？",
     )
     .encode_wide()
     .chain(std::iter::once(0))
     .collect::<Vec<_>>();
-    let title = std::ffi::OsStr::new("WhisperSubtitle · 确认关闭")
+    let title = std::ffi::OsStr::new("Whisper · 确认关闭")
         .encode_wide()
         .chain(std::iter::once(0))
         .collect::<Vec<_>>();
@@ -529,7 +529,7 @@ pub fn run() {
                     power_notice_handle.clone(),
                     "power".to_owned(),
                     format!("系统将在 {remaining_seconds} 秒后关机"),
-                    "点击通知返回 WhisperSubtitle，可取消本次关机。".to_owned(),
+                    "点击通知返回 Whisper，可取消本次关机。".to_owned(),
                 );
             });
             let power = PowerManager::new(power_sink, power_notice_sink);
@@ -549,7 +549,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building WhisperSubtitle desktop host");
+        .expect("error while building Whisper desktop host");
 
     let shutdown_started = AtomicBool::new(false);
     let shutdown_complete = Arc::new(AtomicBool::new(false));
@@ -655,7 +655,7 @@ mod tests {
     #[test]
     fn exports_worker_logs_as_utf8_txt() {
         let root = std::env::temp_dir().join(format!(
-            "whisper-subtitle-log-export-{}-{}",
+            "whisper-log-export-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

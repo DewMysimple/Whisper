@@ -6,13 +6,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ..domain.models import (
-    DEFAULT_MODEL_ID,
-    SECONDARY_RECOGNITION_MODEL_IDS,
-    TRANSLATION_MODEL_IDS,
-)
 from ..domain.parameters import normalize_overrides
-from ..domain.backend_parameters import validate_model_overrides
 from .desktop_ipc import (
     CommandMethod,
     ErrorCode,
@@ -167,20 +161,12 @@ def _require_nonnegative_int(value: Any, field_name: str) -> int:
     return value
 
 
-def _validate_parameter_overrides(
-    value: Any, base_preset_id: str, model_id: str
-) -> None:
+def _validate_parameter_overrides(value: Any) -> None:
     overrides = _require_object(
         value, "params.profile.overrides", code=ErrorCode.REQUEST_INVALID
     )
     try:
-        normalized = normalize_overrides(overrides)
-        validate_model_overrides(model_id, normalized)
-        if normalized.get("task") == "translate" and (
-            base_preset_id not in {"en_v1", "en_v2"}
-            or model_id not in TRANSLATION_MODEL_IDS
-        ):
-            raise ValueError("invalid override for task")
+        normalize_overrides(overrides)
     except ValueError as exc:
         raise ProtocolValidationError(ErrorCode.REQUEST_INVALID, str(exc)) from exc
 
@@ -288,30 +274,13 @@ def _validate_transcription_start_params(params: Mapping[str, Any]) -> None:
             ErrorCode.REQUEST_INVALID,
             "params.profile.base_preset_id is unsupported",
         )
-    _validate_parameter_overrides(
-        profile["overrides"],
-        str(profile["base_preset_id"]),
-        str(params.get("model_id") or DEFAULT_MODEL_ID),
-    )
+    _validate_parameter_overrides(profile["overrides"])
     recognition_strategy = params.get("recognition_strategy", "stable_primary")
     if recognition_strategy not in _RECOGNITION_STRATEGIES:
         raise ProtocolValidationError(
             ErrorCode.REQUEST_INVALID,
             "params.recognition_strategy is unsupported",
         )
-    if (
-        recognition_strategy != "stable_primary"
-        and (
-            profile["base_preset_id"] not in {"cn", "cn2"}
-            or params.get("model_id", DEFAULT_MODEL_ID)
-            not in SECONDARY_RECOGNITION_MODEL_IDS
-        )
-    ):
-        raise ProtocolValidationError(
-            ErrorCode.REQUEST_INVALID,
-            "enhanced recognition is only supported by V3/Turbo cn and cn2",
-        )
-
     output = _require_object(
         params["output"], "params.output", code=ErrorCode.REQUEST_INVALID
     )
@@ -740,8 +709,6 @@ def _validate_event_data(event: EventCode, value: Any) -> FrozenJson:
 
 
 from .desktop_ipc_quality import (
-    _validate_detail_candidates,
     _validate_hotword_audit,
-    _validate_language_regions,
     _validate_quality_diagnostics,
 )

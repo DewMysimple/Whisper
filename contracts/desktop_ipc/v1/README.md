@@ -1,10 +1,10 @@
-# WhisperSubtitle Desktop IPC v1
+# Whisper Desktop IPC v1
 
-Status: `Implemented / Accepted`; batch 2 adds the runtime-only success acknowledgement described below.
+Whisper uses version 1 with a matched desktop Host and Worker.
 
-Transport: one UTF-8 JSON object per line over controlled desktop stdin/stdout. Batch 2 implements this transport through `python -m whisper_subtitle worker`; stdout is protocol-only and ordinary logs use stderr.
+The Host exchanges one UTF-8 JSON object per line with the Worker (`python -m whisper_subtitle worker`). The Worker reserves stdout for the protocol and sends logs to stderr.
 
-Schema source of truth: [`desktop_ipc.schema.json`](desktop_ipc.schema.json).
+The [IPC schema](desktop_ipc.schema.json) defines the message format.
 
 ## Envelope types
 
@@ -107,13 +107,16 @@ vendor-independent source for them. `cpu_frequency_mhz` is explicitly the
 frequency reported by the operating system and may differ from a momentary
 Boost clock shown by vendor utilities.
 
-`transcription.start` carries an `InputSource[]`, a base preset plus validated overrides, an explicit source/folders/custom (or legacy compatibility) output policy, and may include a local `model_id`. Supported task model IDs are `tiny`, `base`, `small`, `medium`, `large-v3`, and `large-v3-turbo`. The Worker freezes the model with the task and echoes it in `task.queued.data.model_id`; omitting it preserves the original `large-v3-turbo` behavior. The existing CLI continues to accept one physical input argument.
+`transcription.start` carries an `InputSource[]`, a base preset plus validated
+overrides, an output policy and an optional local `model_id`. Omitting
+`model_id` selects `qwen3-asr-1.7b`. The other selectable model is
+`qwen3-asr-0.6b`. Both models use the same local ForcedAligner for word timing.
+The Worker rejects unsupported model IDs and recognition strategies. The
+only accepted explicit strategy is `stable_primary`. The model and hardware
+are frozen at submission and returned in `task.queued.data`.
 
-When `execution` is omitted, the Worker preserves automatic hardware selection:
-CUDA device 0 with FP16 (or FP32 compatibility fallback), otherwise CPU INT8.
-Optional `execution` supplies device, precision, device index and CPU threads;
-the actual resolved configuration is frozen at submission and reported in
-`task.queued.data.hardware`. Retired hardware preference fields remain rejected.
+When `execution` is omitted, the Worker selects CUDA device 0 if available,
+using BF16 where supported, then FP16. CPU execution uses FP32.
 
 For output confirmation, the desktop first submits the existing Worker
 `fail` conflict policy. An `output.failed` error whose data contains
@@ -159,12 +162,9 @@ each source media under `Text` and `Markdown` respectively. In compatibility
 mode the primary outputs already use those media-adjacent folders, so no
 duplicate copy is planned.
 
-SRT requests enable faster-whisper word timestamps at execution time and use
-the real word `start`/`end` values for cue boundaries. If an injected or legacy
-engine does not expose word data, the Worker falls back to the real segment
-`start`/`end` values. Subtitle parameters control cue splitting and layout;
-they do not replace model timestamps or change the four canonical inference
-Preset definitions.
+SRT requests enable word timestamps at execution time and use the real word
+`start` and `end` values from the local ForcedAligner. Subtitle settings
+control cue splitting and layout. They do not alter the canonical presets.
 
 ## Events
 
@@ -210,13 +210,24 @@ remain unchanged.
 - Unsupported versions produce `protocol.unsupported_version`.
 - The retained CLI JSONL shape with `type: progress` is not a v1 desktop IPC message. Its PyQt5 consumer was retired in batch 7; the CLI channel remains available independently.
 
-## Public inference controls (2026-09-20 development revision)
+## Public inference controls
 
-`ParameterOverrides` is generated from `domain/parameters.py` by `tools/codegen/generate_preset_catalog.py`. The 36 options include language detection, decoding and temperature fallback, guidance, VAD, window size and word alignment. Omission inherits the preset/engine value; nullable fields explicitly disable a check or select automatic behavior. Temperatures accept a scalar or 1–10 strictly increasing values in 0–1. VAD fields are flattened in IPC and nested under `vad_parameters` before inference. SRT output always enables word timestamps.
+`tools/codegen/generate_preset_catalog.py` projects the 13 options in
+`domain/parameters.py` into `ParameterOverrides` and the Web catalog. They
+cover language, guidance, VAD, window size, token budget and word alignment.
+Omission inherits the preset or engine value. VAD fields are flattened in
+IPC and nested under `vad_parameters` before inference. The four preset IDs
+choose output formatting and postprocessing. Recognition defaults to
+automatic language detection independently of that choice.
 
-Python validates using the domain normalizer. Rust validates the embedded schema plus ordered temperatures and model/preset translation capabilities. Canonical CLI presets and message lifecycle are unchanged. The new fields require the matching source Host and Worker: the previous frozen release cannot accept these added options. The subsequent hardware-workbench task explicitly authorizes a matching release rebuild; packaged acceptance must verify the new Host and frozen Worker together.
+Python validates with the domain normalizer and Rust validates with the
+embedded schema. A matched Host and Worker are required. Old decoding and
+translation parameters, secondary recognition strategies and their optional
+diagnostic fields are no longer accepted. Required v1 decoding fields in
+`quality_diagnostics` remain placeholders for compatibility. Qwen supplies
+language, segment counts and optional hotword audit data.
 
-## Hardware execution settings (2026-09-20 revision)
+## Hardware execution settings
 
 `transcription.start.params.execution` optionally references `ExecutionSettings`.
 It is a partial object with no required keys; explicit `null` and unknown fields
@@ -225,20 +236,20 @@ are invalid. `model.load` does not accept this object.
 | Field | Accepted values | Omitted behavior |
 | --- | --- | --- |
 | `device` | `auto`, `cuda`, `cpu` | automatic |
-| `compute_type` | `auto`, `float16`, `float32`, `int8`, `int8_float16`, `int8_float32`, `bfloat16`, `int8_bfloat16` | existing automatic precision |
+| `compute_type` | `auto`, `float16`, `float32`, `bfloat16` | existing automatic precision |
 | `device_index` | integer 0–31 | 0 |
 | `cpu_threads` | integer 0–256 | CPU 4, CUDA 0 |
 
 Explicit zero threads delegates thread selection to the inference runtime;
 omission retains the historical defaults. CPU requires index 0. Explicit CUDA,
-device indices and precisions are checked against CTranslate2 and fail clearly
+device indices and precisions are checked against PyTorch and fail clearly
 when unsupported, without silent fallback. The model cache compares the model
 and resolved `HardwareInfo`, and each queued task retains its own configuration.
 
 `system.environment` still accepts empty parameters and preserves its existing
 result. Optional `hardware_capabilities` contains `cpu_threads` (logical CPU
 count) and `devices`, whose entries contain `device`, `device_index`, `name`, and
-`compute_types`. These are actual CTranslate2 capabilities; NVML only supplies
+`compute_types`. These are actual PyTorch capabilities; NVML only supplies
 metadata. Probe failure returns optional `hardware_error` instead and does not
 alter the original environment availability result. Older Workers may omit both
 new fields; the UI then reports that capabilities are unavailable.

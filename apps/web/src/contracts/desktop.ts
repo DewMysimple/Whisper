@@ -1,27 +1,13 @@
 import type { EditableParameters } from '../data/presetCatalog.generated';
 export type { EditableParameters } from '../data/presetCatalog.generated';
-import {
-  CALIBRATED_MODEL_IDS,
-  DEFAULT_MODEL_ID,
-  MODEL_IDS,
-  SECONDARY_RECOGNITION_MODEL_IDS,
-  TRANSLATION_MODEL_IDS,
-} from './modelCatalog.generated';
+import { DEFAULT_MODEL_ID, MODEL_IDS } from './modelCatalog.generated';
 
 export const PRESET_IDS = ['cn', 'cn2', 'en_v1', 'en_v2'] as const;
 
-export {
-  CALIBRATED_MODEL_IDS,
-  DEFAULT_MODEL_ID,
-  MODEL_IDS,
-  SECONDARY_RECOGNITION_MODEL_IDS,
-  TRANSLATION_MODEL_IDS,
-};
+export { DEFAULT_MODEL_ID, MODEL_IDS };
 
 export type PresetId = (typeof PRESET_IDS)[number];
 export type ModelId = (typeof MODEL_IDS)[number];
-export type V3ModelId = (typeof CALIBRATED_MODEL_IDS)[number];
-export type TranscriptionTask = 'transcribe' | 'translate';
 export type RecognitionStrategy = 'stable_primary' | 'mixed_zh_en' | 'zh_detail_review';
 export type ProfileMode = 'transcript' | 'subtitle';
 export type InputOrigin = 'dialog' | 'drop' | 'paste' | 'manual';
@@ -30,15 +16,7 @@ export type FinishAction = 'none' | 'shutdown';
 
 export interface ExecutionOptions {
   device?: 'auto' | 'cuda' | 'cpu';
-  compute_type?:
-    | 'auto'
-    | 'float16'
-    | 'float32'
-    | 'int8'
-    | 'int8_float16'
-    | 'int8_float32'
-    | 'bfloat16'
-    | 'int8_bfloat16';
+  compute_type?: 'auto' | 'float16' | 'float32' | 'bfloat16';
   device_index?: number;
   cpu_threads?: number;
 }
@@ -204,12 +182,25 @@ export interface TaskMediaSnapshot {
   outputAudit?: 'available' | 'missing' | 'unconfirmed';
 }
 
+// Persisted v1 history can describe retired models. Only verified current
+// drafts may cross the live transcription boundary.
+export type TaskDraftSnapshot = Omit<
+  TranscriptionDraft,
+  'modelId' | 'overrides' | 'effectiveParameters' | 'execution' | 'recognitionStrategy'
+> & {
+  modelId: string;
+  recognitionStrategy?: RecognitionStrategy;
+  overrides: object;
+  effectiveParameters: EditableParameters | Record<string, unknown>;
+  execution?: unknown;
+};
+
 export interface TaskSnapshot {
   id: string;
   title: string;
   sourceCount: number;
   presetId: PresetId;
-  modelId: ModelId;
+  modelId: string;
   recognitionStrategy?: RecognitionStrategy;
   isCustom: boolean;
   status: TaskStatus;
@@ -223,7 +214,7 @@ export interface TaskSnapshot {
   errorCode?: string;
   activeInput?: string;
   completedAt?: string;
-  draft?: TranscriptionDraft;
+  draft?: TaskDraftSnapshot;
   hardware?: ResolvedHardware;
   mediaPaths?: string[];
   skippedMedia?: OutputConflictGroup[];
@@ -319,7 +310,7 @@ export interface TranscriptionDraft {
   execution?: ExecutionOptions;
   inputs: InputSource[];
   modelId: ModelId;
-  recognitionStrategy?: RecognitionStrategy;
+  recognitionStrategy?: 'stable_primary';
   basePresetId: PresetId;
   overrides: Partial<EditableParameters>;
   effectiveParameters: EditableParameters;

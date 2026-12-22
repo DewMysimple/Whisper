@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.model_fixtures import QWEN, ALIGNER, write_model
+
 from whisper_subtitle.paths import (
     AppPaths,
     ModelLocation,
@@ -17,13 +19,11 @@ def make_snapshot(root: Path) -> Path:
     snapshot = (
         root
         / "hub"
-        / "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo"
+        / "models--Qwen--Qwen3-ASR-1.7B-hf"
         / "snapshots"
         / "revision"
     )
-    snapshot.mkdir(parents=True)
-    (snapshot / "config.json").write_text("{}", encoding="utf-8")
-    (snapshot / "model.bin").write_bytes(b"model")
+    write_model(snapshot, QWEN)
     return snapshot
 
 
@@ -104,13 +104,13 @@ def test_model_location_resolves_snapshot_or_raises_actionable_error(tmp_path):
     snapshot = make_snapshot(hf_home)
     location = ModelLocation(hf_home, hf_home / "hub", source="test")
 
-    assert location.require_model("large-v3-turbo") == snapshot
+    assert location.require_model(QWEN) == snapshot
 
     missing = ModelLocation(
         tmp_path / "missing", tmp_path / "missing" / "hub", source="test"
     )
     with pytest.raises(ModelNotFoundError) as exc_info:
-        missing.require_model("large-v3-turbo")
+        missing.require_model(QWEN)
     message = str(exc_info.value)
     assert "WHISPER_SUBTITLE_MODEL_DIR" in message
     assert "--model-dir" in message
@@ -118,10 +118,8 @@ def test_model_location_resolves_snapshot_or_raises_actionable_error(tmp_path):
 
 
 def test_direct_model_directory_is_supported(tmp_path):
-    direct = tmp_path / "direct-model"
-    direct.mkdir()
-    (direct / "config.json").write_text("{}", encoding="utf-8")
-    (direct / "model.bin").write_bytes(b"model")
+    direct = tmp_path / QWEN
+    write_model(direct, QWEN)
 
     paths = AppPaths.discover(
         explicit_model_dir=direct,
@@ -130,32 +128,19 @@ def test_direct_model_directory_is_supported(tmp_path):
     )
 
     assert paths.model_location.direct_model == direct
-    assert paths.model_location.require_model("large-v3-turbo") == direct
+    assert paths.model_location.require_model(QWEN) == direct
 
 
 def test_managed_models_and_exact_hub_repositories_do_not_collide(tmp_path):
     root = tmp_path / "models"
-    managed = root / "small"
-    managed.mkdir(parents=True)
-    (managed / "config.json").write_text("{}", encoding="utf-8")
-    (managed / "model.bin").write_bytes(b"small")
-    for repository in (
-        "models--Systran--faster-whisper-large-v3",
-        "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo",
-    ):
-        snapshot = root / "hub" / repository / "snapshots" / "revision"
-        snapshot.mkdir(parents=True)
-        (snapshot / "config.json").write_text("{}", encoding="utf-8")
-        (snapshot / "model.bin").write_bytes(repository.encode())
-
+    managed = root / "qwen3-asr-0.6b"
+    write_model(managed, managed.name)
+    write_model(root / ALIGNER, ALIGNER)
+    snapshot = make_snapshot(root)
     location = ModelLocation(root, root / "hub", source="test")
-
-    assert location.require_model("small") == managed
-    assert "faster-whisper-large-v3\\snapshots" in str(
-        location.require_model("large-v3")
-    )
-    assert "large-v3-turbo" in str(location.require_model("large-v3-turbo"))
-    assert location.available_models() == ("small", "large-v3", "large-v3-turbo")
+    assert location.require_model(managed.name) == managed
+    assert location.require_model(QWEN) == snapshot
+    assert location.available_models() == (QWEN, managed.name)
 
 
 def test_packaged_logo_is_available_through_importlib_resources():

@@ -32,14 +32,10 @@ def selected_guide(source: str, model_id: str) -> str:
     if model.companion_id:
         description += f"及其必需的 {ASSETS_BY_ID[model.companion_id].label} 时间戳对齐模型"
     description += "。首次启动请在“模型与参数”中选择“" + model.label + "”。"
-    if model_id != "large-v3-turbo":
-        description += "软件初始默认仍为 Large V3 Turbo，本包不包含其权重，切换后即可转录。"
-    description += "其他未安装模型不可用；软件不会自动联网下载模型。"
-    if model.companion_id:
-        description += "对齐模型名称中的 0.6B 不代表本包包含 Qwen3-ASR 0.6B。"
+    description += "其他未安装模型不可用。软件不会自动联网下载模型。"
     lines = [description if line.startswith("Qwen3-ASR 提供 ") else line
              for line in source.splitlines()]
-    return "\n".join(lines).replace("WhisperSubtitle.zip", f"WhisperSubtitle-{model_id}.zip") + "\n"
+    return "\n".join(lines).replace("Whisper.zip", f"Whisper-{model_id}.zip") + "\n"
 
 
 def prepare_selected_portable(
@@ -48,8 +44,8 @@ def prepare_selected_portable(
     assets = selected_model_assets([model_id])
     repository_root = repository_root.absolute()
     source, stage = source.absolute(), stage.absolute()
-    expected_stage = repository_root / "build" / "release-selected" / f"WhisperSubtitle-{model_id}"
-    if source != repository_root / "dist" / "WhisperSubtitle" or stage != expected_stage:
+    expected_stage = repository_root / "build" / "release-selected" / f"Whisper-{model_id}"
+    if source != repository_root / "dist" / "Whisper" or stage != expected_stage:
         raise ValueError("Selected release paths must use the current dist and owned build staging directory")
     assert_unlinked(source)
     assert_unlinked(stage)

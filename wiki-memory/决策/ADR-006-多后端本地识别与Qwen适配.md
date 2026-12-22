@@ -1,16 +1,19 @@
 ---
 title: 多后端本地识别与 Qwen 适配
 type: decision
-status: active
+status: superseded
 kind: architecture
-updated: 2026-09-27
+updated: 2026-12-22
 importance: high
 topic: multi-backend-local-asr
 source_logs:
+  - "[[日志/2026-12-22-Whisper更名与Qwen单引擎接管]]"
   - "[[日志/2026-09-27-Qwen本地模型适配与Whisper兼容]]"
 ---
 
 # ADR-006：多后端本地识别与 Qwen 适配
+
+本文仅保留原决策依据，已由 [[决策/ADR-007-Whisper独立产品与Qwen推理边界]] 取代。
 
 用户在 Qwen3-ASR 选型后授权新模型改造，要求保持旧模型可用并重视公共模块与可维护性。
 本授权包含必要的模型选择、后端能力展示和 IPC v1 模型枚举扩展；不包含应用内联网下载。

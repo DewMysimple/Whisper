@@ -29,7 +29,6 @@ export function preferencesFromState(state: WorkspaceState): WorkspacePreference
     overrides: state.overrides,
     parameterProfiles: state.parameterProfiles,
     recognitionStrategy: DEFAULT_RECOGNITION_STRATEGY,
-    recognitionStrategyProfiles: {},
     subtitleParameters: state.subtitleParameters,
     subtitleOverrides: state.subtitleOverrides,
     output: state.output,

@@ -284,8 +284,6 @@ export function readRecognitionQualityDiagnostics(
   const recognitionStrategy = isRecognitionStrategy(value.recognition_strategy)
     ? value.recognition_strategy
     : undefined;
-  const languageRegions = readLanguageRegions(value.language_regions);
-  const detailCandidates = readDetailCandidates(value.detail_candidates);
   const hotwordAudit = readHotwordAudit(value.hotword_audit);
   return {
     detectedLanguage,
@@ -296,119 +294,8 @@ export function readRecognitionQualityDiagnostics(
     lowConfidenceCount,
     segments,
     ...(recognitionStrategy ? { recognitionStrategy } : {}),
-    ...(languageRegions ? { languageRegions } : {}),
-    ...(detailCandidates ? { detailCandidates } : {}),
-    ...(readNumber(value.secondary_pass_count) !== null
-      ? { secondaryPassCount: readNumber(value.secondary_pass_count)! }
-      : {}),
-    ...(readNumber(value.replaced_region_count) !== null
-      ? { replacedRegionCount: readNumber(value.replaced_region_count)! }
-      : {}),
-    ...(readNumber(value.review_region_count) !== null
-      ? { reviewRegionCount: readNumber(value.review_region_count)! }
-      : {}),
-    ...(readNumber(value.rejected_region_count) !== null
-      ? { rejectedRegionCount: readNumber(value.rejected_region_count)! }
-      : {}),
     ...(hotwordAudit ? { hotwordAudit } : {}),
   };
-}
-
-export function readDetailCandidates(
-  value: unknown,
-): import('../contracts/desktop').DetailCandidateDiagnostic[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value)) return undefined;
-  const candidates = value.flatMap((item) => {
-    if (!isRecord(item)) return [];
-    const start = readNumber(item.start);
-    const end = readNumber(item.end);
-    const chineseProbability = readNumber(item.chinese_probability);
-    const validDecision = ['unchanged', 'replaced', 'review', 'rejected'].includes(
-      String(item.decision),
-    );
-    if (
-      start === null ||
-      end === null ||
-      end <= start ||
-      chineseProbability === null ||
-      chineseProbability < 0 ||
-      chineseProbability > 1 ||
-      typeof item.primary_text !== 'string' ||
-      typeof item.candidate_text !== 'string' ||
-      !validDecision ||
-      (item.reason !== null && typeof item.reason !== 'string') ||
-      !isNullableNumber(item.primary_word_probability) ||
-      !isNullableNumber(item.candidate_word_probability) ||
-      !isNullableNumber(item.primary_log_probability) ||
-      !isNullableNumber(item.candidate_log_probability) ||
-      !Array.isArray(item.recovered_hotwords) ||
-      !item.recovered_hotwords.every((term) => typeof term === 'string' && term.length > 0)
-    ) {
-      return [];
-    }
-    return [
-      {
-        start,
-        end,
-        chineseProbability,
-        primaryText: item.primary_text,
-        candidateText: item.candidate_text,
-        decision: item.decision as 'unchanged' | 'replaced' | 'review' | 'rejected',
-        reason: item.reason,
-        primaryWordProbability: item.primary_word_probability,
-        candidateWordProbability: item.candidate_word_probability,
-        primaryLogProbability: item.primary_log_probability,
-        candidateLogProbability: item.candidate_log_probability,
-        recoveredHotwords: item.recovered_hotwords,
-      },
-    ];
-  });
-  return candidates.length === value.length ? candidates : undefined;
-}
-
-export function readLanguageRegions(
-  value: unknown,
-): import('../contracts/desktop').LanguageRegionDiagnostic[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value)) return undefined;
-  const regions = value.flatMap((item) => {
-    if (!isRecord(item)) return [];
-    const start = readNumber(item.start);
-    const end = readNumber(item.end);
-    const topProbability = readNumber(item.top_probability);
-    const englishProbability = readNumber(item.english_probability);
-    const chineseProbability = readNumber(item.chinese_probability);
-    if (
-      start === null ||
-      end === null ||
-      topProbability === null ||
-      englishProbability === null ||
-      chineseProbability === null ||
-      typeof item.top_language !== 'string' ||
-      typeof item.primary_text !== 'string' ||
-      typeof item.candidate_text !== 'string' ||
-      !['primary', 'replaced', 'review', 'rejected'].includes(String(item.decision)) ||
-      (item.reason !== null && typeof item.reason !== 'string')
-    ) {
-      return [];
-    }
-    return [
-      {
-        start,
-        end,
-        topLanguage: item.top_language,
-        topProbability,
-        englishProbability,
-        chineseProbability,
-        primaryText: item.primary_text,
-        candidateText: item.candidate_text,
-        decision: item.decision as 'primary' | 'replaced' | 'review' | 'rejected',
-        reason: item.reason,
-      },
-    ];
-  });
-  return regions.length === value.length ? regions : undefined;
 }
 
 export function readHotwordAudit(
@@ -443,7 +330,7 @@ export function readHotwordAudit(
 export function isRecognitionStrategy(
   value: unknown,
 ): value is import('../contracts/desktop').RecognitionStrategy {
-  return value === 'stable_primary' || value === 'mixed_zh_en' || value === 'zh_detail_review';
+  return value === 'stable_primary';
 }
 
 export function isPerformanceResult(value: unknown): value is PerformanceResult {

@@ -21,7 +21,7 @@
 }
 .optimization-schemes {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-soft) 72%, var(--surface-raised));
 }
@@ -175,15 +175,6 @@
   }
 }
 @media (max-width: 760px) {
-  .optimization-schemes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .optimization-schemes > button:nth-child(3) {
-    border-left: 0;
-  }
-  .optimization-schemes > button:nth-child(n + 3) {
-    border-top: 1px solid var(--border);
-  }
   .optimization-toolbar {
     flex-wrap: wrap;
   }

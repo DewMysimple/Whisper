@@ -1,24 +1,25 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_MODEL_ID, MODEL_IDS, PRESET_IDS } from '../contracts/desktop';
+import { supportedLanguages } from './models';
+import { getPreset } from './presets';
 
-import { getPreset, modelProfileSummary } from './presets';
-
-describe('model-aware transcription presets', () => {
-  it('uses calibrated anti-hallucination thresholds for V3-family models', () => {
-    for (const modelId of ['large-v3', 'large-v3-turbo'] as const) {
-      const preset = getPreset('cn2', modelId);
-      expect(preset.parameters.log_prob_threshold).toBe(-1);
-      expect(preset.parameters.no_speech_threshold).toBe(0.6);
+describe('local ASR catalog', () => {
+  it('defaults to the larger model and exposes just the two ASR models', () => {
+    expect(DEFAULT_MODEL_ID).toBe('qwen3-asr-1.7b');
+    expect(MODEL_IDS).toEqual(['qwen3-asr-1.7b', 'qwen3-asr-0.6b']);
+  });
+  it.each(MODEL_IDS)('shares the four text presets on %s', (modelId) => {
+    expect(supportedLanguages(modelId)).toContain('zh');
+    for (const id of PRESET_IDS) {
+      const { parameters } = getPreset(id, modelId);
+      expect(parameters).toMatchObject({
+        language: null,
+        word_timestamps: false,
+        vad_filter: true,
+        chunk_length: 30,
+        max_new_tokens: 440,
+      });
+      expect(Object.keys(parameters)).toHaveLength(13);
     }
-  });
-
-  it('keeps legacy parameters for the small models', () => {
-    const preset = getPreset('cn2', 'medium');
-    expect(preset.parameters.log_prob_threshold).toBe(-1.5);
-    expect(preset.parameters.no_speech_threshold).toBe(0.8);
-  });
-
-  it('describes the distinct V3 and Turbo fallback ladders', () => {
-    expect(modelProfileSummary('large-v3')).toContain('1.0');
-    expect(modelProfileSummary('large-v3-turbo')).toContain('0.6');
   });
 });

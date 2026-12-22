@@ -1,4 +1,4 @@
-"""WhisperSubtitle application package and logging configuration."""
+"""Whisper application package and logging configuration."""
 
 import logging
 

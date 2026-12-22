@@ -12,9 +12,9 @@ test('hardware settings persist, validate and remain frozen in the submitted tas
   await open();
   await expect(page.getByLabel('执行设备', { exact: true })).toBeEnabled();
   await expect(page.getByText('演示硬件', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /CPU 推理.*CPU · INT8/ }).click();
+  await page.getByRole('button', { name: /CPU 推理.*CPU · FP32/ }).click();
   await expect(page.getByRole('combobox', { name: '执行设备' })).toHaveText('CPU');
-  await expect(page.getByRole('combobox', { name: '计算精度' })).toHaveText('INT8');
+  await expect(page.getByRole('combobox', { name: '计算精度' })).toHaveText('FLOAT32');
   await page.getByRole('combobox', { name: '计算精度' }).click();
   await expect(page.getByRole('option', { name: /^FLOAT16 ·/ })).toBeDisabled();
   await page.getByRole('combobox', { name: '计算精度' }).press('Escape');
@@ -35,7 +35,7 @@ test('hardware settings persist, validate and remain frozen in the submitted tas
             ?.executionOptions,
       ),
     )
-    .toMatchObject({ device: 'cpu', compute_type: 'int8', cpu_threads: 2 });
+    .toMatchObject({ device: 'cpu', compute_type: 'float32', cpu_threads: 2 });
   await page.reload();
   await open();
   await expect(page.getByLabel('CPU 推理线程数', { exact: true })).toHaveValue('2');
@@ -56,10 +56,10 @@ test('hardware settings persist, validate and remain frozen in the submitted tas
           )?.hardware,
       ),
     )
-    .toEqual({ device: 'cpu', deviceIndex: 0, computeType: 'int8', cpuThreads: 2 });
+    .toEqual({ device: 'cpu', deviceIndex: 0, computeType: 'float32', cpuThreads: 2 });
   await open();
-  await page.getByRole('button', { name: /节省显存/ }).click();
-  await expect(page.getByRole('combobox', { name: '计算精度' })).toHaveText('INT8_FLOAT16');
+  await page.getByRole('button', { name: /GPU 加速/ }).click();
+  await expect(page.getByRole('combobox', { name: '计算精度' })).toHaveText('BFLOAT16');
   await page.getByRole('button', { name: '恢复硬件默认' }).click();
   await expect(page.getByRole('combobox', { name: '执行设备' })).toHaveText('自动选择');
   await expect
@@ -77,7 +77,7 @@ test('hardware settings persist, validate and remain frozen in the submitted tas
     )
     .toEqual({
       settings: {},
-      task: { device: 'cpu', device_index: 0, compute_type: 'int8', cpu_threads: 2 },
+      task: { device: 'cpu', device_index: 0, compute_type: 'float32', cpu_threads: 2 },
     });
 });
 

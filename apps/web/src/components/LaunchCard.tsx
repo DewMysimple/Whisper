@@ -10,8 +10,8 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { getPreset, transcriptionTaskLabel } from '../data/presets';
-import { getModelLabel } from '../data/models';
+import { getPreset } from '../data/presets';
+import { alignmentProblem, getModelLabel } from '../data/models';
 import { formatMediaDuration, summarizeInputDurations } from '../state/mediaDuration';
 import { useWorkspace } from '../state/workspace';
 import { CardButton } from './CardButton';
@@ -86,7 +86,6 @@ export function LaunchCard() {
   const checkingMedia = useWorkspace((state) => state.pendingImports.length > 0);
   const selectedPresetId = useWorkspace((state) => state.selectedPresetId);
   const overrides = useWorkspace((state) => state.overrides);
-  const parameters = useWorkspace((state) => state.parameters);
   const startTask = useWorkspace((state) => state.startTask);
   const clearInputs = useWorkspace((state) => state.clearInputs);
   const hostStatus = useWorkspace((state) => state.hostStatus);
@@ -110,7 +109,11 @@ export function LaunchCard() {
       ? [output.srtEnabled ? 'SRT' : null, output.txtEnabled ? 'TXT' : null]
       : [output.txtEnabled ? 'TXT' : null, output.markdownEnabled ? 'MD' : null];
   const outputSummary = selectedOutputFormats.filter((format) => format !== null).join(' · ');
+  const alignmentError = useWorkspace((state) =>
+    alignmentProblem(state.selectedModelId, state.parameters, state.output.srtEnabled),
+  );
   const canStart =
+    !alignmentError &&
     inputs.length > 0 &&
     !hasInvalidInput &&
     !needsOutputRoot &&
@@ -138,7 +141,7 @@ export function LaunchCard() {
   const modelSummary = `${getModelLabel(selectedModelId)} · 本地离线处理`;
   const mediaSummary = `${inputs.length} 项输入来源 · ${durationChecklist}`;
   const conflictPolicyLabel = CONFLICT_POLICY_LABEL[output.conflictPolicy];
-  const executionLabel = transcriptionTaskLabel(parameters.task);
+  const executionLabel = '原声转录';
   const finishActionLabel = finishAction === 'shutdown' ? '完成后关机' : '完成后无操作';
   const checklistPending = pendingOverwrite !== null || pendingShutdownStart !== null;
   const checklistStatus = startingTask
@@ -153,15 +156,16 @@ export function LaunchCard() {
   const readinessMessage =
     startingTask || checkingMedia
       ? null
-      : needsOutputRoot
-        ? '还需选择真实输出目录，完成后即可执行。'
-        : hasInvalidInput
-          ? '输入中存在无效路径，请先在清单中处理。'
-          : inputs.length === 0
-            ? null
-            : hostStatus.state !== 'ready'
-              ? `${HOST_STATUS_LABEL[hostStatus.state]}，暂时无法执行任务。`
-              : null;
+      : (alignmentError ??
+        (needsOutputRoot
+          ? '还需选择真实输出目录，完成后即可执行。'
+          : hasInvalidInput
+            ? '输入中存在无效路径，请先在清单中处理。'
+            : inputs.length === 0
+              ? null
+              : hostStatus.state !== 'ready'
+                ? `${HOST_STATUS_LABEL[hostStatus.state]}，暂时无法执行任务。`
+                : null));
   const actionStatus =
     startingTask || checkingMedia || checklistPending
       ? checklistStatus

@@ -15,16 +15,11 @@ from whisper_subtitle.domain.transcription import TranscriptionCancelled
 from tests.benchmark.run_qwen_window_benchmark import QwenMicrobatchExperiment
 
 
-def test_torch_loader_initializes_shared_cuda_before_import(monkeypatch):
+def test_torch_loader_uses_native_runtime(monkeypatch):
     calls = []
-    monkeypatch.setattr(torch_hardware, "configure_cuda_runtime", lambda: calls.append("cuda"))
-    def import_module(name):
-        assert calls == ["cuda"]
-        calls.append(name)
-        return "torch-module"
-    monkeypatch.setattr(torch_hardware.importlib, "import_module", import_module)
-    assert torch_hardware.load_torch() == "torch-module"
-    assert calls == ["cuda", "torch"]
+    monkeypatch.setattr(torch_hardware.importlib, "import_module", calls.append)
+    torch_hardware.load_torch()
+    assert calls == ["torch"]
 
 
 class Inputs(dict):
@@ -194,7 +189,9 @@ def test_generation_stop_discards_partial_text_restores_threads_and_allows_reuse
     def generate(**kwargs):
         criteria = kwargs["stopping_criteria"][0]
         ids = SimpleNamespace(shape=(1,), device="cpu")
-        assert not criteria(ids, None).any()
+        mask = criteria(ids, None)
+        assert not mask.any()
+        assert mask is criteria(ids, None)
         if failure == "generate":
             raise RuntimeError("generation error")
         cancelled.set()
@@ -517,3 +514,27 @@ def test_cancel_after_invalid_alignment_starts_no_retry_child(monkeypatch):
                               TranscriptionInfo(4), cancelled=cancelled.is_set))
     assert aligned == [64000]
     assert threads.value == 8
+
+
+def test_retry_boundary_uses_clear_pauses_without_leaving_tiny_children():
+    from whisper_subtitle.infrastructure.audio_chunks import retry_boundary
+
+    audio = np.full(96000, .1, dtype=np.float32)
+    assert retry_boundary(audio, 16000, 80000, 16000) == 48000
+    audio[52300:55000] = 0
+    split = retry_boundary(audio, 16000, 80000, 16000)
+    assert 52300 < split < 55000
+    assert retry_boundary(audio, 32000, 64000, 16000) == 48000
+    np.testing.assert_array_equal(np.concatenate([audio[16000:split], audio[split:80000]]),
+                                  audio[16000:80000])
+
+
+def test_retry_boundary_prefers_full_pause_to_nearer_syllable_gap():
+    from whisper_subtitle.infrastructure.audio_chunks import retry_boundary
+
+    audio = np.full(96000, .1, dtype=np.float32)
+    audio[33600:40000] = 0  # 400 ms between utterances
+    audio[47360:48640] = 0  # 80 ms within the next utterance
+    assert retry_boundary(audio, 0, len(audio), 16000) == 36800
+    audio[33600:40000] = .1
+    assert retry_boundary(audio, 0, len(audio), 16000) == 48000

@@ -19,7 +19,7 @@ describe('normalizeDraft', () => {
   it('drops retired hardware preferences from legacy task snapshots', () => {
     const legacy = {
       inputs: [],
-      modelId: 'large-v3-turbo',
+      modelId: 'qwen3-asr-1.7b',
       basePresetId: 'en_v1',
       overrides: {},
       effectiveParameters: { ...getPreset('en_v1').parameters },

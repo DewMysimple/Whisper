@@ -104,7 +104,7 @@ def command_lines(stdin: TextIO):
         return
 
     # A blocking text-stream read on Windows can hold a native initialization
-    # lock needed by NumPy/CTranslate2, even when the reader is a different
+    # lock needed by NumPy/PyTorch, even when the reader is a different
     # thread. Only read bytes already available in the Host's anonymous pipe.
     from ctypes import POINTER, WinDLL, byref, get_last_error
     from ctypes import wintypes

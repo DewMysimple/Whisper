@@ -8,7 +8,7 @@ from pathlib import Path
 if __name__ == "__main__":
     if sys.argv[1:] == ["--media-probe"]:
         from whisper_subtitle.infrastructure.media_probe import main
-    elif Path(sys.executable).name.lower() == "whispersubtitle-cli.exe":
+    elif Path(sys.executable).name.lower() == "whisper-cli.exe":
         os.environ["WHISPER_SUBTITLE_MODEL_DIR"] = str(Path(sys.executable).parent / "_internal" / "models")
         from whisper_subtitle.cli import main
     else:

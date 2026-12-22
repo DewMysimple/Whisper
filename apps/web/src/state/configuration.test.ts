@@ -17,7 +17,7 @@ describe('model and parameter workbench', () => {
       finishAction: 'none',
       hostStatus: { state: 'ready', pid: 1, launchKind: 'mock', error: null },
     });
-    useWorkspace.getState().selectModel('large-v3-turbo');
+    useWorkspace.getState().selectModel('qwen3-asr-1.7b');
     useWorkspace.getState().selectProfile('transcript', 'cn2');
   });
   afterEach(() => vi.restoreAllMocks());
@@ -26,24 +26,23 @@ describe('model and parameter workbench', () => {
     const keys = PARAMETER_GROUPS.flatMap((group) => group.keys);
     expect(new Set(keys).size).toBe(keys.length);
     expect([...keys].sort()).toEqual(Object.keys(PARAMETER_RULES).sort());
-    expect(isParameterValue('temperature', [0.8, 0.2])).toBe(false);
-    expect(isParameterValue('beam_size', 3.5)).toBe(false);
+    expect(isParameterValue('max_new_tokens', 441)).toBe(false);
+    expect(isParameterValue('chunk_length', 3.5)).toBe(false);
   });
 
-  it('isolates Qwen options and restores existing Whisper profiles on switch back', () => {
+  it('isolates Qwen options and restores previous profiles on switch back', () => {
     const store = useWorkspace.getState;
-    store().setParameter('beam_size', 8);
-    store().selectModel('qwen3-asr-1.7b');
+    store().setParameter('chunk_length', 8);
+    store().selectModel('qwen3-asr-0.6b');
     expect(store().overrides).toEqual({});
-    store().setParameter('beam_size', 7);
     store().setParameter('language', 'he');
     expect(store().overrides).toEqual({});
     store().setParameter('hotwords', '本地术语');
     expect(store().overrides).toEqual({ hotwords: '本地术语' });
-    store().selectModel('large-v3-turbo');
-    expect(store().parameters.beam_size).toBe(8);
-    expect(store().overrides).toEqual({ beam_size: 8 });
     store().selectModel('qwen3-asr-1.7b');
+    expect(store().parameters.chunk_length).toBe(8);
+    expect(store().overrides).toEqual({ chunk_length: 8 });
+    store().selectModel('qwen3-asr-0.6b');
     expect(store().overrides).toEqual({ hotwords: '本地术语' });
   });
 
@@ -53,39 +52,37 @@ describe('model and parameter workbench', () => {
     expect(qwen.devices.find((item) => item.device === 'cuda')?.computeTypes).not.toContain(
       'int8_float16',
     );
-    const whisper = await desktopBridge.getHardwareCapabilities('large-v3-turbo');
-    expect(whisper.devices.find((item) => item.device === 'cuda')?.computeTypes).toContain(
-      'int8_float16',
-    );
+    const lighter = await desktopBridge.getHardwareCapabilities('qwen3-asr-0.6b');
+    expect(lighter).toEqual(qwen);
   });
 
-  it('isolates all supported model/preset profiles and persists null, sequence and text overrides', () => {
+  it('isolates all supported model/preset profiles and persists null, numeric and text overrides', () => {
     const store = useWorkspace.getState;
-    store().setParameter('temperature', 0);
+    store().setParameter('min_silence_duration_ms', 0);
     store().setParameter('language', 'zh');
     store().setParameter('initial_prompt', 'Whisper\n中文');
-    store().setParameter('no_speech_threshold', null);
-    store().selectModel('medium');
+    store().setParameter('max_new_tokens', null);
+    store().selectModel('qwen3-asr-0.6b');
     expect(store().overrides).toEqual({});
-    store().setParameter('beam_size', 8);
+    store().setParameter('chunk_length', 8);
     store().selectProfile('transcript', 'en_v2');
     expect(store().overrides).toEqual({});
-    store().setParameter('task', 'translate');
-    store().selectModel('large-v3-turbo');
-    expect(store().parameters.task).toBe('transcribe');
+    store().setParameter('language', 'en');
+    store().selectModel('qwen3-asr-1.7b');
+    expect(store().parameters.language).toBeNull();
     store().selectProfile('transcript', 'cn2');
     expect(store().overrides).toEqual({
-      temperature: 0,
+      min_silence_duration_ms: 0,
       language: 'zh',
       initial_prompt: 'Whisper\n中文',
-      no_speech_threshold: null,
+      max_new_tokens: null,
     });
     const restored = importPreferences(exportPreferences(preferencesFromState(store())));
-    expect(restored.parameterProfiles['medium:cn2']).toEqual({ beam_size: 8 });
+    expect(restored.parameterProfiles['qwen3-asr-0.6b:cn2']).toEqual({ chunk_length: 8 });
     expect(restored.overrides).toEqual(store().overrides);
-    store().resetParameter('temperature');
-    expect(store().parameters.temperature).toEqual([0, 0.2, 0.4, 0.6]);
-    expect(store().overrides).not.toHaveProperty('temperature');
+    store().resetParameter('min_silence_duration_ms');
+    expect(store().parameters.min_silence_duration_ms).toEqual(2000);
+    expect(store().overrides).not.toHaveProperty('min_silence_duration_ms');
   });
 
   it('freezes custom options into submission while later UI edits affect only future tasks', async () => {
@@ -96,21 +93,40 @@ describe('model and parameter workbench', () => {
       inputs: [{ id: 'a', path: 'fixture.wav', valid: true, kind: 'file', origin: 'dialog' }],
     });
     const store = useWorkspace.getState;
-    store().setParameter('temperature', [0, 0.3, 0.6]);
+    store().setParameter('chunk_length', 24);
     store().setParameter('vad_threshold', 0.65);
-    store().setParameter('suppress_tokens', []);
+    store().setParameter('max_new_tokens', 380);
     await store().startTask();
     expect(start).toHaveBeenCalledOnce();
     const submitted = start.mock.calls[0]![0];
     expect(submitted.overrides).toEqual({
-      temperature: [0, 0.3, 0.6],
+      chunk_length: 24,
       vad_threshold: 0.65,
-      suppress_tokens: [],
+      max_new_tokens: 380,
     });
-    store().selectModel('medium');
+    store().selectModel('qwen3-asr-0.6b');
     store().setParameter('vad_threshold', 0.8);
-    expect(submitted.modelId).toBe('large-v3-turbo');
+    expect(submitted.modelId).toBe('qwen3-asr-1.7b');
     expect(submitted.effectiveParameters.vad_threshold).toBe(0.65);
+  });
+
+  it('stops unsupported alignment before loading a model and allows text-only recognition', async () => {
+    const start = vi
+      .spyOn(desktopBridge, 'startTranscription')
+      .mockResolvedValue({ taskId: 'supported' });
+    useWorkspace.setState({
+      inputs: [{ id: 'a', path: 'fixture.wav', valid: true, kind: 'file', origin: 'dialog' }],
+    });
+    const store = useWorkspace.getState;
+    store().setParameter('language', 'ar');
+    store().selectProfile('subtitle', 'cn2');
+    await store().startTask();
+    expect(store().lastError).toContain('不支持逐词对齐');
+    expect(start).not.toHaveBeenCalled();
+    store().selectProfile('transcript', 'cn2');
+    await store().startTask();
+    expect(start).toHaveBeenCalledOnce();
+    expect(start.mock.calls[0]![0].overrides).toEqual({ language: 'ar' });
   });
 
   it('normalizes prompts and records mandatory SRT alignment without changing the saved text profile', async () => {

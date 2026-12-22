@@ -51,7 +51,7 @@ describe('hardware execution options', () => {
       readHardwareCapabilities({
         hardware_capabilities: {
           cpu_threads: 4,
-          devices: [{ device: 'cpu', device_index: '0', compute_types: ['int8'], name: 'CPU' }],
+          devices: [{ device: 'cpu', device_index: '0', compute_types: ['float32'], name: 'CPU' }],
         },
       }),
     ).toThrow('无效');
@@ -59,18 +59,18 @@ describe('hardware execution options', () => {
       readHardwareCapabilities({
         hardware_capabilities: {
           cpu_threads: 4,
-          devices: [{ device: 'cpu', device_index: 0, name: 'CPU', compute_types: ['int8'] }],
+          devices: [{ device: 'cpu', device_index: 0, name: 'CPU', compute_types: ['float32'] }],
         },
       }),
     ).toEqual({
       cpuThreads: 4,
-      devices: [{ device: 'cpu', deviceIndex: 0, name: 'CPU', computeTypes: ['int8'] }],
+      devices: [{ device: 'cpu', deviceIndex: 0, name: 'CPU', computeTypes: ['float32'] }],
     });
   });
 
   it('persists explicit zero, drops retired preferences, and restores defaults', () => {
     const store = useWorkspace.getState;
-    store().setExecutionOptions({ device: 'cpu', compute_type: 'int8', cpu_threads: 0 });
+    store().setExecutionOptions({ device: 'cpu', compute_type: 'float32', cpu_threads: 0 });
     const exported = JSON.parse(exportPreferences(preferencesFromState(store())));
     expect(importPreferences(JSON.stringify(exported)).executionOptions).toEqual(
       store().executionOptions,
@@ -87,7 +87,7 @@ describe('hardware execution options', () => {
       .spyOn(desktopBridge, 'startTranscription')
       .mockResolvedValue({ taskId: 'hardware-task' });
     const store = useWorkspace.getState;
-    store().selectModel('large-v3-turbo');
+    store().selectModel('qwen3-asr-1.7b');
     store().selectProfile('transcript', 'cn2');
     useWorkspace.setState({
       output: { ...store().output, txtEnabled: true, mode: 'compatibility' },
@@ -101,19 +101,19 @@ describe('hardware execution options', () => {
         },
       ],
     });
-    store().setExecutionOptions({ device: 'cpu', compute_type: 'int8', cpu_threads: 2 });
+    store().setExecutionOptions({ device: 'cpu', compute_type: 'float32', cpu_threads: 2 });
     const submitting = store().startTask();
     store().setExecutionOptions({ device: 'cuda', compute_type: 'float16' });
     await submitting;
     const submitted = start.mock.calls[0]![0];
-    expect(submitted.execution).toEqual({ device: 'cpu', compute_type: 'int8', cpu_threads: 2 });
+    expect(submitted.execution).toEqual({ device: 'cpu', compute_type: 'float32', cpu_threads: 2 });
     useWorkspace.setState({
       tasks: [
         {
           id: 'hardware-history',
           title: 'sample.wav',
           presetId: 'cn2',
-          modelId: 'large-v3-turbo',
+          modelId: 'qwen3-asr-1.7b',
           sourceCount: 1,
           isCustom: false,
           status: 'completed',

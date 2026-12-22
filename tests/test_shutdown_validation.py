@@ -60,7 +60,7 @@ def test_failed_case_stops_subsequent_model_launches(monkeypatch, tmp_path):
     ])
 
     assert validation.main() == 1
-    assert cases == [("large-v3-turbo", "command")]
+    assert cases == [("qwen3-asr-1.7b", "command")]
     assert (tmp_path / "shutdown-validation.json").is_file()
 
 
@@ -98,3 +98,16 @@ def test_metrics_rejects_mismatched_method_in_matching_completion():
 
     with pytest.raises(RuntimeError, match="Invalid system.metrics completion"):
         validation.request_metrics(lambda *_args: None, lambda _deadline: response, "metrics-1", 100)
+
+
+def test_console_descendant_can_finish_after_worker_within_shared_deadline(monkeypatch):
+    clock = [1.0]
+    monkeypatch.setattr(validation.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(validation.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    console = SimpleNamespace(pid=11, is_running=lambda: clock[0] < 1.05)
+    stuck = SimpleNamespace(pid=12, is_running=lambda: True)
+    errors = []
+    assert validation.remaining_descendants([console, stuck], 1.12, errors) == [stuck]
+    assert clock[0] == 1.12 and not errors
+    assert validation.remaining_descendants([stuck], 0.0, errors) == [stuck]
+    assert clock[0] == 1.12

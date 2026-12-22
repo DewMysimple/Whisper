@@ -1,4 +1,8 @@
-import { isParameters, isParameterOverrides as isOverrides } from './parameterValidation';
+import {
+  PARAMETER_RULES,
+  isParameters,
+  isParameterOverrides as isOverrides,
+} from './parameterValidation';
 import { isExecutionOptions } from './executionOptions';
 import type {
   EditableParameters,
@@ -11,12 +15,8 @@ import type {
   SubtitleParameters,
   TaskSnapshot,
 } from '../contracts/desktop';
-import {
-  DEFAULT_MODEL_ID,
-  MODEL_IDS,
-  PRESET_IDS,
-  SECONDARY_RECOGNITION_MODEL_IDS,
-} from '../contracts/desktop';
+import { DEFAULT_MODEL_ID, PRESET_IDS } from '../contracts/desktop';
+import { isModelId, isRetiredModel, getModelLabel } from '../data/models';
 import { getPreset } from '../data/presets';
 import { getSubtitlePreset } from '../data/subtitlePresets';
 import {
@@ -24,9 +24,7 @@ import {
   parseParameterProfileKey,
   sanitizeProfileOverrides,
   DEFAULT_RECOGNITION_STRATEGY,
-  translationTaskSupported,
   type ParameterProfiles,
-  type RecognitionStrategyProfiles,
 } from './parameterProfiles';
 import {
   DEFAULT_APPEARANCE,
@@ -75,7 +73,6 @@ export interface WorkspacePreferences extends AppearancePreferences {
   overrides: Partial<EditableParameters>;
   parameterProfiles: ParameterProfiles;
   recognitionStrategy: RecognitionStrategy;
-  recognitionStrategyProfiles: RecognitionStrategyProfiles;
   subtitleParameters: SubtitleParameters;
   subtitleOverrides: Partial<SubtitleParameters>;
   output: OutputPolicy;
@@ -118,6 +115,20 @@ export function loadWorkspaceState(
     if (preferences === null) {
       preserve();
       return null;
+    }
+    if (isRecord(value.preferences)) {
+      const notice = migrationNotice(value.preferences);
+      if (notice) {
+        // Keep the original settings separately before the first Qwen-only save.
+        try {
+          const backupKey = `${storageKey}.pre-qwen-preferences`;
+          if (localStorage.getItem(backupKey) === null)
+            localStorage.setItem(backupKey, JSON.stringify(value.preferences));
+          onRecovery(notice);
+        } catch {
+          preserve();
+        }
+      }
     }
     const records: unknown[] = Array.isArray(value.tasks) ? value.tasks : [];
     const tasks: TaskSnapshot[] = [];
@@ -174,13 +185,20 @@ export function exportPreferences(preferences: WorkspacePreferences): string {
   return JSON.stringify({ schemaVersion: 1, preferences }, null, 2);
 }
 
-export function importPreferences(text: string): WorkspacePreferences {
+export function importPreferences(
+  text: string,
+  onMigration?: (message: string) => void,
+): WorkspacePreferences {
   const value: unknown = JSON.parse(text);
   if (!isRecord(value) || value.schemaVersion !== 1) {
     throw new Error('配置版本无效，只支持 schemaVersion 1。');
   }
   const preferences = parsePreferences(value.preferences);
   if (preferences === null) throw new Error('配置字段或参数范围无效。');
+  if (isRecord(value.preferences)) {
+    const notice = migrationNotice(value.preferences);
+    if (notice) onMigration?.(notice);
+  }
   return preferences;
 }
 
@@ -195,9 +213,38 @@ function markInterruptedTask(task: TaskSnapshot): TaskSnapshot {
   };
 }
 
+function hasRetiredPrecision(options: unknown): options is Record<string, unknown> {
+  return (
+    isRecord(options) &&
+    typeof options.compute_type === 'string' &&
+    /^int8(_b?float(16|32))?$/.test(options.compute_type)
+  );
+}
+
+function migrationNotice(value: Record<string, unknown>): string | null {
+  const changes = [];
+  if (isRetiredModel(value.selectedModelId) || value.selectedModelId === undefined) {
+    changes.push(
+      `旧模型已下线，新任务将使用 ${getModelLabel(DEFAULT_MODEL_ID)}。历史记录保留原模型。`,
+    );
+  }
+  if (hasRetiredPrecision(value.executionOptions)) changes.push('旧量化精度已改为自动选择。');
+  return changes.join(' ') || null;
+}
+
+// Old Qwen full snapshots also carried inactive engine defaults. Only the
+// generated Qwen fields represented real options. Overrides stay strict.
+function activeSnapshot(value: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.entries(value).filter(([key]) => Object.hasOwn(PARAMETER_RULES, key)),
+  );
+}
+
 function parsePreferences(value: unknown): WorkspacePreferences | null {
   if (!isRecord(value)) return null;
-  const executionOptions = value.executionOptions ?? {};
+  const executionOptions = hasRetiredPrecision(value.executionOptions)
+    ? { ...value.executionOptions, compute_type: 'auto' }
+    : (value.executionOptions ?? {});
   if (!isExecutionOptions(executionOptions)) return null;
   if (!isTheme(value.theme) || !isPreset(value.selectedPresetId)) return null;
   const legacyContentFontSize = value.contentFontSize;
@@ -220,7 +267,8 @@ function parsePreferences(value: unknown): WorkspacePreferences | null {
   const customAccentColor = value.customAccentColor ?? DEFAULT_APPEARANCE.customAccentColor;
   const uiFontFamily = value.uiFontFamily ?? DEFAULT_APPEARANCE.uiFontFamily;
   const monoFontFamily = value.monoFontFamily ?? DEFAULT_APPEARANCE.monoFontFamily;
-  const requestedModelId = value.selectedModelId ?? DEFAULT_MODEL_ID;
+  const retired = value.selectedModelId === undefined || isRetiredModel(value.selectedModelId);
+  const requestedModelId = retired ? DEFAULT_MODEL_ID : value.selectedModelId;
   if (
     typeof topbarCollapsed !== 'boolean' ||
     !isNumberInRange(uiFontSize, UI_FONT_SIZE_RANGE.minimum, UI_FONT_SIZE_RANGE.maximum, true) ||
@@ -261,37 +309,20 @@ function parsePreferences(value: unknown): WorkspacePreferences | null {
   const selectedModelId = requestedModelId;
   const profileMode = value.profileMode ?? 'transcript';
   if (profileMode !== 'transcript' && profileMode !== 'subtitle') return null;
-  if (!isOverrides(value.overrides)) return null;
+  const overrides = retired ? {} : value.overrides;
+  if (!isOverrides(overrides)) return null;
   const parsedProfiles = parseParameterProfiles(value.parameterProfiles);
   if (parsedProfiles === null) return null;
   let parameterProfiles = parsedProfiles;
   const currentProfileKey = parameterProfileKey(selectedModelId, value.selectedPresetId);
-  if (value.parameterProfiles === undefined && Object.keys(value.overrides).length > 0) {
+  if (value.parameterProfiles === undefined && Object.keys(overrides).length > 0) {
     parameterProfiles = {
-      [currentProfileKey]: sanitizeProfileOverrides(
-        selectedModelId,
-        value.selectedPresetId,
-        value.overrides,
-      ),
+      [currentProfileKey]: sanitizeProfileOverrides(selectedModelId, overrides),
     };
   }
   const currentOverrides = parameterProfiles[currentProfileKey] ?? {};
-  const parsedRecognitionProfiles = parseRecognitionStrategyProfiles(
-    value.recognitionStrategyProfiles,
-  );
-  if (parsedRecognitionProfiles === null) return null;
-  const parameterValue = isRecord(value.parameters) ? value.parameters : {};
-  const importedParameterSnapshot = {
-    ...getPreset(value.selectedPresetId, selectedModelId).parameters,
-    ...parameterValue,
-  };
-  if (
-    importedParameterSnapshot.task === 'translate' &&
-    !translationTaskSupported(selectedModelId, value.selectedPresetId)
-  ) {
-    importedParameterSnapshot.task = 'transcribe';
-  }
-  if (!isParameters(importedParameterSnapshot)) return null;
+  if (!retired && isRecord(value.parameters) && !isOverrides(activeSnapshot(value.parameters)))
+    return null;
   const parameters = {
     ...getPreset(value.selectedPresetId, selectedModelId).parameters,
     ...currentOverrides,
@@ -350,7 +381,6 @@ function parsePreferences(value: unknown): WorkspacePreferences | null {
     overrides: currentOverrides,
     parameterProfiles,
     recognitionStrategy: DEFAULT_RECOGNITION_STRATEGY,
-    recognitionStrategyProfiles: {},
     subtitleParameters,
     subtitleOverrides,
     output,
@@ -405,8 +435,17 @@ function isTaskSnapshot(value: unknown): value is TaskSnapshot {
         isPreset(value.draft.basePresetId) &&
         isRecord(value.draft.output) &&
         isOutputPolicy(historicalOutput(value.draft.output)) &&
-        isOverrides(value.draft.overrides) &&
-        isParameters(value.draft.effectiveParameters)))
+        isRecord(value.draft.overrides) &&
+        isRecord(value.draft.effectiveParameters) &&
+        (isModelId(value.modelId) && value.draft.modelId === value.modelId
+          ? isOverrides(value.draft.overrides) &&
+            isParameters(activeSnapshot(value.draft.effectiveParameters))
+          : Object.values(value.draft.effectiveParameters).every(
+              (item) =>
+                item === null ||
+                ['string', 'boolean', 'number'].includes(typeof item) ||
+                (Array.isArray(item) && item.every((n) => typeof n === 'number')),
+            ))))
   );
 }
 
@@ -499,61 +538,34 @@ function isQualitySnapshot(value: unknown): boolean {
 }
 
 function normalizeTaskSnapshot(task: TaskSnapshot): TaskSnapshot {
-  const legacy = task as TaskSnapshot & { modelId?: ModelId; draft?: TaskSnapshot['draft'] };
-  const normalizedDraft =
-    legacy.draft === undefined
-      ? undefined
-      : ({ ...legacy.draft } as NonNullable<TaskSnapshot['draft']> & { hardware?: unknown });
-  if (normalizedDraft !== undefined) delete normalizedDraft.hardware;
+  const modelId = typeof task.modelId === 'string' ? task.modelId : '旧版模型';
+  if (!task.draft) return { ...task, modelId };
+  const draft = { ...task.draft } as NonNullable<TaskSnapshot['draft']> & { hardware?: unknown };
+  delete draft.hardware;
+  if (
+    isModelId(modelId) &&
+    draft.modelId === modelId &&
+    isRecord(draft.effectiveParameters) &&
+    (!('task' in draft.effectiveParameters) || draft.effectiveParameters.task === 'transcribe')
+  ) {
+    draft.effectiveParameters = activeSnapshot(draft.effectiveParameters);
+  }
   return {
     ...task,
-    modelId: isModelId(legacy.modelId) ? legacy.modelId : DEFAULT_MODEL_ID,
-    recognitionStrategy:
-      (task.recognitionStrategy === 'mixed_zh_en' ||
-        task.recognitionStrategy === 'zh_detail_review') &&
-      ['cn', 'cn2'].includes(task.presetId) &&
-      SECONDARY_RECOGNITION_MODEL_IDS.includes(
-        (isModelId(legacy.modelId)
-          ? legacy.modelId
-          : DEFAULT_MODEL_ID) as (typeof SECONDARY_RECOGNITION_MODEL_IDS)[number],
-      )
-        ? task.recognitionStrategy
-        : 'stable_primary',
-    draft:
-      normalizedDraft === undefined
-        ? undefined
-        : {
-            ...normalizedDraft,
-            execution: isExecutionOptions(normalizedDraft.execution)
-              ? { ...normalizedDraft.execution }
-              : undefined,
-            modelId: isModelId(normalizedDraft.modelId)
-              ? normalizedDraft.modelId
-              : DEFAULT_MODEL_ID,
-            recognitionStrategy:
-              (normalizedDraft.recognitionStrategy === 'mixed_zh_en' ||
-                normalizedDraft.recognitionStrategy === 'zh_detail_review') &&
-              ['cn', 'cn2'].includes(normalizedDraft.basePresetId) &&
-              SECONDARY_RECOGNITION_MODEL_IDS.includes(
-                (isModelId(normalizedDraft.modelId)
-                  ? normalizedDraft.modelId
-                  : DEFAULT_MODEL_ID) as (typeof SECONDARY_RECOGNITION_MODEL_IDS)[number],
-              )
-                ? normalizedDraft.recognitionStrategy
-                : 'stable_primary',
-            output: {
-              ...normalizedDraft.output,
-              srtEnabled: normalizedDraft.output.srtEnabled ?? false,
-              preserveSourceMarkdown: normalizedDraft.output.preserveSourceMarkdown ?? false,
-              conflictPolicy:
-                normalizedDraft.output.conflictPolicy === 'auto_rename'
-                  ? 'auto_rename'
-                  : normalizedDraft.output.conflictPolicy === 'confirm_skip'
-                    ? 'confirm_skip'
-                    : 'confirm_overwrite',
-            },
-          },
+    modelId,
+    draft: {
+      ...draft,
+      output: {
+        ...draft.output,
+        ...historicalOutput({ ...draft.output }),
+      } as OutputPolicy,
+    },
   };
+}
+
+function isRetiredProfile(key: string): boolean {
+  const [model, preset, ...rest] = key.split(':');
+  return isRetiredModel(model) && isPreset(preset) && rest.length === 0;
 }
 
 function parseParameterProfiles(value: unknown): ParameterProfiles | null {
@@ -561,32 +573,14 @@ function parseParameterProfiles(value: unknown): ParameterProfiles | null {
   if (!isRecord(value)) return null;
   const profiles: ParameterProfiles = {};
   for (const [key, overrides] of Object.entries(value)) {
+    if (isRetiredProfile(key)) continue;
     const parsedKey = parseParameterProfileKey(key);
     if (parsedKey === null) return null;
     if (!isOverrides(overrides)) return null;
     const [modelId, presetId] = parsedKey;
-    profiles[parameterProfileKey(modelId, presetId)] = sanitizeProfileOverrides(
-      modelId,
-      presetId,
-      overrides,
-    );
+    profiles[parameterProfileKey(modelId, presetId)] = sanitizeProfileOverrides(modelId, overrides);
   }
   return profiles;
-}
-
-function parseRecognitionStrategyProfiles(value: unknown): RecognitionStrategyProfiles | null {
-  if (value === undefined) return {};
-  if (!isRecord(value)) return null;
-  for (const [key, strategy] of Object.entries(value)) {
-    if (parseParameterProfileKey(key) === null) return null;
-    if (
-      strategy !== 'mixed_zh_en' &&
-      strategy !== 'zh_detail_review' &&
-      strategy !== 'stable_primary'
-    )
-      return null;
-  }
-  return {};
 }
 
 function isSubtitleParameters(value: unknown): value is SubtitleParameters {
@@ -660,10 +654,6 @@ function isNumberInRange(
 
 function isPreset(value: unknown): value is PresetId {
   return typeof value === 'string' && PRESET_IDS.includes(value as PresetId);
-}
-
-function isModelId(value: unknown): value is ModelId {
-  return typeof value === 'string' && MODEL_IDS.includes(value as ModelId);
 }
 
 function isTheme(value: unknown): value is ThemePreference {

@@ -17,7 +17,7 @@ const TASK: TaskSnapshot = {
   title: 'one.mp4',
   sourceCount: 1,
   presetId: 'cn2',
-  modelId: 'large-v3-turbo',
+  modelId: 'qwen3-asr-1.7b',
   isCustom: false,
   status: 'running',
   progress: 30,

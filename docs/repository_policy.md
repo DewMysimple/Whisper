@@ -7,7 +7,7 @@
 | `apps/desktop/` | Tauri/Rust 桌面 Host、权限与 Windows 集成 | 保持标准 `src-tauri/` 布局；`target/`、`gen/` 和依赖目录均为可再生内容 |
 | `tests/fixtures/` | 小型固定输入 | 可版本化；替换时更新来源和元数据 |
 | `tests/golden/` | 语义输出与参数快照 | 行为变更必须显式评审，不能静默重写 |
-| `tests/benchmark/baseline.json` | 重构前性能/输出参考 | 保留为历史比较基准 |
+| `tests/benchmark/baseline.json` | 默认 Qwen3-ASR 1.7B 四预设性能与输出参考 | 真实验收后与参数快照同步更新，保留历史提交供比较 |
 | `tests/benchmark/runs/` | benchmark 临时输出 | 忽略，不纳入版本控制 |
 | `docs/` | 当前架构、开发和迁移文档 | 当前文档使用英文 snake_case 路径 |
 | `tools/` | 代码生成、仓库维护和 Windows 发布自动化 | 按 `codegen/`、`maintenance/`、`release/` 分责；不放产品运行时代码 |
@@ -17,8 +17,8 @@
 | `wiki-memory/历史归档/` | 迁移前 `Log` 的完整审计资料 | 只读追溯；历史描述不代表当前实现 |
 | `models/` | 本地大模型 | 忽略，不提交 |
 | `whisper_env/` | 本地虚拟环境 | 忽略，不提交 |
-| `build/`、`target/`、缓存、`__pycache__/` | 可再生产物 | 忽略；定期维护不自动删除，明确授权后先运行 `workspace:clean` 预览，再运行 `workspace:clean:apply` 永久清理 |
-| `dist/WhisperSubtitle/`、`dist/WhisperSubtitle.zip` | 完整便携版目录与同内容 ZIP | 忽略；用户只从这里启动或复制完整版本 |
+| `build/`、`target/`、缓存、`__pycache__/` | 可再生产物 | 忽略，验收后使用 `workspace:clean` 预览，再用 `workspace:finish` 清理工程拥有的可再生文件 |
+| `dist/Whisper/`、`dist/Whisper.zip` | 完整便携版目录与同内容 ZIP | 忽略；用户只从这里启动或复制完整版本 |
 | `dist/installer/` | 可选离线安装介质 | 仅由显式 installer 构建生成，和便携版隔离 |
 | `requirements.txt` | pip 兼容入口 | 只委托到 `pyproject.toml`，不重复维护依赖清单 |
 | `*.lnk` | 机器相关快捷方式 | 忽略且不提交；正式入口由安装/打包流程创建 |

@@ -3,15 +3,15 @@ param([string]$ModelId = "")
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $RepositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
-$ApplicationRoot = Join-Path $RepositoryRoot "dist\WhisperSubtitle"
+$ApplicationRoot = Join-Path $RepositoryRoot "dist\Whisper"
 $Manifest = Join-Path $ApplicationRoot "_internal\release-manifest.json"
-$Archive = Join-Path $RepositoryRoot "dist\WhisperSubtitle.zip"
-$Checksum = Join-Path $RepositoryRoot "dist\WhisperSubtitle.sha256"
+$Archive = Join-Path $RepositoryRoot "dist\Whisper.zip"
+$Checksum = Join-Path $RepositoryRoot "dist\Whisper.sha256"
 . (Join-Path $RepositoryRoot "tools\maintenance\generated_paths.ps1")
 $ArchiveRoot = $ApplicationRoot
 if ($ModelId) {
     if ($ModelId -cnotmatch '^[a-z0-9][a-z0-9.-]*$') { throw "Invalid registered model ID" }
-    $ReleaseName = "WhisperSubtitle-$ModelId"
+    $ReleaseName = "Whisper-$ModelId"
     $StageParent = Join-Path $RepositoryRoot "build\release-selected"
     $ArchiveRoot = Join-Path $StageParent $ReleaseName
     $Archive = Join-Path $RepositoryRoot "dist\$ReleaseName.zip"
@@ -47,7 +47,7 @@ if ($ModelId) {
 if ($LASTEXITCODE -ne 0) { throw "Portable release verification failed" }
 & python (Join-Path $PSScriptRoot "create_portable_archive.py") $ArchiveRoot $Archive
 if ($LASTEXITCODE -ne 0) { throw "Portable archive creation failed" }
-$KeyFiles = if ($ModelId) { @($Archive) } else { @($Archive, (Join-Path $ApplicationRoot "WhisperSubtitle.exe"), (Join-Path $ApplicationRoot "WhisperSubtitle-CLI.exe"), $Manifest) }
+$KeyFiles = if ($ModelId) { @($Archive) } else { @($Archive, (Join-Path $ApplicationRoot "Whisper.exe"), (Join-Path $ApplicationRoot "Whisper-CLI.exe"), $Manifest) }
 $checksums = foreach ($file in $KeyFiles) {
     $hash = Get-Sha256 $file
     "$hash  $($file.Substring((Join-Path $RepositoryRoot 'dist').Length + 1))"

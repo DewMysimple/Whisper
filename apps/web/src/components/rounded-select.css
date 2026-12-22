@@ -50,6 +50,10 @@
   background: var(--surface-raised);
   box-shadow: var(--shadow-float);
 }
+.rounded-select-list.opens-up {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
 .rounded-select-list > button {
   display: grid;
   width: 100%;

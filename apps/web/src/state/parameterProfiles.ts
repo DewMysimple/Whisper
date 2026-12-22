@@ -1,27 +1,17 @@
 import {
   MODEL_IDS,
   PRESET_IDS,
-  TRANSLATION_MODEL_IDS,
   type EditableParameters,
   type ModelId,
   type PresetId,
-  type RecognitionStrategy,
 } from '../contracts/desktop';
 import { getPreset } from '../data/presets';
 import { supportsParameter, supportsLanguage } from '../data/models';
 
-export const DEFAULT_RECOGNITION_STRATEGY: RecognitionStrategy = 'stable_primary';
+export const DEFAULT_RECOGNITION_STRATEGY = 'stable_primary';
 
 export type ParameterProfileKey = `${ModelId}:${PresetId}`;
 export type ParameterProfiles = Partial<Record<ParameterProfileKey, Partial<EditableParameters>>>;
-export type RecognitionStrategyProfiles = Partial<Record<ParameterProfileKey, RecognitionStrategy>>;
-
-export function translationTaskSupported(modelId: ModelId, presetId: PresetId): boolean {
-  return (
-    TRANSLATION_MODEL_IDS.includes(modelId as (typeof TRANSLATION_MODEL_IDS)[number]) &&
-    (presetId === 'en_v1' || presetId === 'en_v2')
-  );
-}
 
 export function parameterProfileKey(modelId: ModelId, presetId: PresetId): ParameterProfileKey {
   return `${modelId}:${presetId}`;
@@ -44,11 +34,7 @@ export function profileOverrides(
   modelId: ModelId,
   presetId: PresetId,
 ): Partial<EditableParameters> {
-  return sanitizeProfileOverrides(
-    modelId,
-    presetId,
-    profiles[parameterProfileKey(modelId, presetId)] ?? {},
-  );
+  return sanitizeProfileOverrides(modelId, profiles[parameterProfileKey(modelId, presetId)] ?? {});
 }
 
 export function profileParameters(
@@ -69,7 +55,7 @@ export function withProfileOverrides(
   overrides: Partial<EditableParameters>,
 ): ParameterProfiles {
   const key = parameterProfileKey(modelId, presetId);
-  const sanitized = sanitizeProfileOverrides(modelId, presetId, overrides);
+  const sanitized = sanitizeProfileOverrides(modelId, overrides);
   const next = { ...profiles };
   if (Object.keys(sanitized).length === 0) delete next[key];
   else next[key] = sanitized;
@@ -78,7 +64,6 @@ export function withProfileOverrides(
 
 export function sanitizeProfileOverrides(
   modelId: ModelId,
-  presetId: PresetId,
   overrides: Partial<EditableParameters>,
 ): Partial<EditableParameters> {
   const sanitized = { ...overrides };
@@ -88,9 +73,6 @@ export function sanitizeProfileOverrides(
       (name === 'language' && !supportsLanguage(modelId, sanitized[name]))
     )
       delete sanitized[name];
-  }
-  if (sanitized.task === 'translate' && !translationTaskSupported(modelId, presetId)) {
-    delete sanitized.task;
   }
   return sanitized;
 }

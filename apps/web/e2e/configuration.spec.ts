@@ -1,16 +1,18 @@
 import { expect, test } from '@playwright/test';
 
-test('Qwen exposes supported parameters and switching back restores Whisper settings', async ({
-  page,
-}) => {
+test('Qwen settings are isolated across the two installed models', async ({ page }) => {
   await page.goto('/');
+  await expect(page).toHaveTitle('Whisper');
   await page.getByRole('button', { name: '前往参数调节' }).click();
-  await page.getByLabel('束搜索宽度', { exact: true }).fill('8');
-  await page.getByLabel('束搜索宽度', { exact: true }).press('Tab');
   const navigation = page.getByLabel('模型与参数功能');
+  const language = page.getByRole('combobox', { name: '识别语言', exact: true });
+  await language.click();
+  await page.getByRole('option', { name: /· ja$/ }).click();
+  await expect(language).toContainText('ja');
   await navigation.getByRole('button', { name: /模型切换/ }).click();
-  await page.getByRole('button', { name: '选择 Qwen3-ASR 1.7B 模型', exact: true }).click();
+  await page.getByRole('button', { name: '选择 Qwen3-ASR 0.6B 模型', exact: true }).click();
   await navigation.getByRole('button', { name: /参数调节/ }).click();
+  await expect(language).toHaveText('自动检测');
   await expect(page.getByLabel('束搜索宽度', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('温度与回退序列', { exact: true })).toHaveCount(0);
   await expect(page.locator('.config-field')).toHaveCount(13);
@@ -19,13 +21,13 @@ test('Qwen exposes supported parameters and switching back restores Whisper sett
   await page.getByLabel('术语提示', { exact: true }).fill('本地术语');
   await page.getByLabel('术语提示', { exact: true }).press('Tab');
   await page.getByRole('button', { name: /硬件优化/ }).click();
-  await expect(page.getByRole('button', { name: /节省显存/ })).toBeDisabled();
+  await expect(page.locator('.optimization-schemes > button')).toHaveCount(3);
   await page.getByRole('button', { name: /模型与参数/ }).click();
   await navigation.getByRole('button', { name: /模型切换/ }).click();
-  await page.getByRole('button', { name: '选择 Large V3 Turbo 模型', exact: true }).click();
+  await page.getByRole('button', { name: '选择 Qwen3-ASR 1.7B 模型', exact: true }).click();
   await navigation.getByRole('button', { name: /参数调节/ }).click();
-  await expect(page.getByLabel('束搜索宽度', { exact: true })).toHaveValue('8');
-  await expect(page.locator('.config-field')).toHaveCount(36);
+  await expect(language).toContainText('ja');
+  await expect(page.getByRole('combobox', { name: '术语提示模式' })).toHaveText('不使用术语提示');
 });
 
 test('configures models and parameters through the shared entry, persists them and freezes a task', async ({
@@ -38,52 +40,51 @@ test('configures models and parameters through the shared entry, persists them a
     /workspace-entry-card/,
   );
   await entry.click();
-  await expect(page.getByRole('heading', { name: '解码与采样' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '识别与对齐' })).toBeVisible();
   await page.getByRole('combobox', { name: '参数所属识别模式' }).click();
   await page.getByRole('option', { name: '中文防幻觉' }).click();
-  await page.getByLabel('束搜索宽度', { exact: true }).fill('7');
-  await page.getByLabel('束搜索宽度', { exact: true }).press('Tab');
-  await page.getByLabel('温度与回退序列', { exact: true }).fill('0, 0.3, 0.6');
-  await page.getByLabel('温度与回退序列', { exact: true }).press('Tab');
+  await page.getByLabel('识别窗口长度（秒）', { exact: true }).fill('7');
+  await page.getByLabel('识别窗口长度（秒）', { exact: true }).press('Tab');
   await page.getByLabel('语音起点阈值', { exact: true }).fill('0.65');
   await page.getByLabel('语音起点阈值', { exact: true }).press('Tab');
   await page.getByRole('combobox', { name: '初始提示词模式' }).click();
   await page.getByRole('option', { name: '手动设置' }).click();
   await page.getByLabel('初始提示词', { exact: true }).fill('Whisper\n中文术语');
   await page.getByLabel('初始提示词', { exact: true }).press('Tab');
-  await page.getByRole('combobox', { name: '平均对数概率阈值模式' }).click();
-  await page.getByRole('option', { name: '关闭检查' }).click();
-  await page.getByLabel('束搜索宽度', { exact: true }).fill('0');
-  await page.getByLabel('束搜索宽度', { exact: true }).press('Tab');
+  await page.getByRole('combobox', { name: '每窗口最大新 token 数模式' }).click();
+  await page.getByRole('option', { name: '模型默认上限' }).click();
+  await page.getByLabel('识别窗口长度（秒）', { exact: true }).fill('0');
+  await page.getByLabel('识别窗口长度（秒）', { exact: true }).press('Tab');
   await expect(page.getByRole('alert')).toContainText('尚未应用');
-  await page.getByLabel('束搜索宽度', { exact: true }).fill('7');
-  await page.getByLabel('束搜索宽度', { exact: true }).press('Tab');
+  await page.getByLabel('识别窗口长度（秒）', { exact: true }).fill('7');
+  await page.getByLabel('识别窗口长度（秒）', { exact: true }).press('Tab');
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page
     .getByLabel('模型与参数功能')
     .getByRole('button', { name: /模型切换/ })
     .click();
-  await expect(page.getByRole('button', { name: '选择 Large V3 模型，未安装' })).toBeDisabled();
-  await page.getByRole('button', { name: '选择 Medium 模型' }).click();
+  await page.getByRole('button', { name: '选择 Qwen3-ASR 0.6B 模型' }).click();
   await page
     .getByLabel('模型与参数功能')
     .getByRole('button', { name: /参数调节/ })
     .click();
-  await expect(page.getByLabel('束搜索宽度', { exact: true })).toHaveValue('5');
+  await expect(page.getByLabel('识别窗口长度（秒）', { exact: true })).toHaveValue('30');
   await page
     .getByLabel('模型与参数功能')
     .getByRole('button', { name: /模型切换/ })
     .click();
-  await page.getByRole('button', { name: '选择 Large V3 Turbo 模型' }).click();
+  await page.getByRole('button', { name: '选择 Qwen3-ASR 1.7B 模型' }).click();
   await page
     .getByLabel('模型与参数功能')
     .getByRole('button', { name: /参数调节/ })
     .click();
-  await expect(page.getByLabel('束搜索宽度', { exact: true })).toHaveValue('7');
+  await expect(page.getByLabel('识别窗口长度（秒）', { exact: true })).toHaveValue('7');
   await page.reload();
   await page.getByRole('button', { name: '前往参数调节' }).click();
   await expect(page.getByLabel('初始提示词', { exact: true })).toHaveValue('Whisper\n中文术语');
-  await expect(page.getByLabel('温度与回退序列', { exact: true })).toHaveValue('0, 0.3, 0.6');
+  await expect(page.getByRole('combobox', { name: '每窗口最大新 token 数模式' })).toHaveText(
+    '模型默认上限',
+  );
   await page.getByRole('button', { name: '转录工作台', exact: true }).click();
   await page.getByRole('button', { name: '选择媒体文件' }).click();
   await page.getByRole('button', { name: /开始本地转录/ }).click();
@@ -92,19 +93,18 @@ test('configures models and parameters through the shared entry, persists them a
       page.evaluate(() => {
         const state = JSON.parse(localStorage.getItem('whisper-subtitle.preview-state.v1')!);
         return state.tasks.find(
-          (task: { draft?: { overrides: { beam_size?: number } } }) =>
-            task.draft?.overrides.beam_size === 7,
+          (task: { draft?: { overrides: { chunk_length?: number } } }) =>
+            task.draft?.overrides.chunk_length === 7,
         )?.draft;
       }),
     )
     .toMatchObject({
-      modelId: 'large-v3-turbo',
+      modelId: 'qwen3-asr-1.7b',
       overrides: {
-        beam_size: 7,
-        temperature: [0, 0.3, 0.6],
+        chunk_length: 7,
         vad_threshold: 0.65,
         initial_prompt: 'Whisper\n中文术语',
-        log_prob_threshold: null,
+        max_new_tokens: null,
       },
     });
   expect(
@@ -118,25 +118,23 @@ test('model cards keep a stable hover surface and offer a separate directory act
   await page.goto('/');
   await page.getByRole('button', { name: /模型与参数/ }).click();
   const cards = page.locator('.config-model');
-  await expect(cards).toHaveCount(8);
+  await expect(cards).toHaveCount(2);
   await expect(page.locator('.config-model code')).toHaveCount(0);
   await expect(page.locator('.config-model-grid')).not.toContainText('models\\');
-  await expect(page.locator('.config-model-choice.card-button')).toHaveCount(8);
-  const unavailable = page.getByRole('button', { name: '选择 Tiny 模型，未安装' });
-  await expect(unavailable).toBeDisabled();
-  const selected = page.getByRole('button', { name: '选择 Large V3 Turbo 模型' });
+  await expect(page.locator('.config-model-choice.card-button')).toHaveCount(2);
+  const selected = page.getByRole('button', { name: '选择 Qwen3-ASR 1.7B 模型' });
   await expect(selected).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: '打开 Tiny 模型目录' }).click();
+  await page.getByRole('button', { name: '打开 Qwen3-ASR 0.6B 模型目录' }).click();
   await expect(page.getByRole('status')).toContainText('桌面开发版');
   await expect(selected).toHaveAttribute('aria-pressed', 'true');
-  const medium = page.getByRole('button', { name: '选择 Medium 模型' });
-  const before = await medium.evaluate((element) => {
+  const lighter = page.getByRole('button', { name: '选择 Qwen3-ASR 0.6B 模型' });
+  const before = await lighter.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
   });
-  await medium.hover();
+  await lighter.hover();
   await page.waitForTimeout(200);
-  const after = await medium.evaluate((element) => {
+  const after = await lighter.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     const style = getComputedStyle(element);
     return {
@@ -169,8 +167,8 @@ test('configuration renders in both themes and preserves accessible editable fie
     for (const width of [1728, 1080, 760]) {
       await page.setViewportSize({ width, height: 1000 });
       if (width === 1728) {
-        await page.getByRole('combobox', { name: '任务类型' }).click();
-        const taskChoice = page.getByRole('option', { name: '原声转录' });
+        await page.getByRole('combobox', { name: '识别语言', exact: true }).click();
+        const taskChoice = page.getByRole('option', { name: '自动检测' });
         await expect(taskChoice).toBeVisible();
         expect(
           await taskChoice.evaluate((element) => {
@@ -181,19 +179,19 @@ test('configuration renders in both themes and preserves accessible editable fie
           }),
         ).toBe(true);
         await page.screenshot({ path: testInfo.outputPath(`configuration-menu-${theme}.png`) });
-        await page.getByRole('combobox', { name: '任务类型' }).press('Escape');
+        await page.getByRole('combobox', { name: '识别语言', exact: true }).press('Escape');
       }
       expect(
         await page.locator('.configuration-view').evaluate((el) => el.scrollWidth - el.clientWidth),
       ).toBeLessThanOrEqual(1);
-      await page.getByLabel('束搜索宽度', { exact: true }).focus();
-      await expect(page.getByLabel('束搜索宽度', { exact: true })).toBeFocused();
+      await page.getByLabel('识别窗口长度（秒）', { exact: true }).focus();
+      await expect(page.getByLabel('识别窗口长度（秒）', { exact: true })).toBeFocused();
       await page
         .getByLabel('模型与参数功能')
         .getByRole('button', { name: /模型切换/ })
         .click();
       const cards = page.locator('.config-model');
-      await expect(cards).toHaveCount(8);
+      await expect(cards).toHaveCount(2);
       const geometry = await cards.evaluateAll((elements) =>
         elements.map((element) => {
           const bounds = element.getBoundingClientRect();
@@ -215,7 +213,7 @@ test('configuration renders in both themes and preserves accessible editable fie
       ).toBeLessThanOrEqual(1);
       expect(geometry.every((item) => item.overflow <= 1)).toBe(true);
       // The desktop shell keeps its 1080px minimum width even in a narrower viewport.
-      expect(new Set(geometry.map((item) => item.top)).size).toBe(width === 1728 ? 3 : 4);
+      expect(new Set(geometry.map((item) => item.top)).size).toBe(1);
       expect(
         await page.locator('.configuration-view').evaluate((el) => el.scrollWidth - el.clientWidth),
       ).toBeLessThanOrEqual(1);
@@ -238,7 +236,7 @@ test('configuration renders in both themes and preserves accessible editable fie
         return { width: bounds.width, height: bounds.height, left: bounds.left, top: bounds.top };
       }),
     );
-    expect(new Set(narrowGeometry.map((item) => item.top)).size).toBe(8);
+    expect(new Set(narrowGeometry.map((item) => item.top)).size).toBe(2);
     expect(new Set(narrowGeometry.map((item) => item.left)).size).toBe(1);
     expect(new Set(narrowGeometry.map((item) => item.width)).size).toBe(1);
     expect(new Set(narrowGeometry.map((item) => item.height)).size).toBe(1);
@@ -306,7 +304,7 @@ test('configuration shares the monitor navigation and performance panel presenta
     'aria-pressed',
     'true',
   );
-  await expect(page.locator('.config-field')).toHaveCount(36);
+  await expect(page.locator('.config-field')).toHaveCount(13);
 });
 
 test('switching model and parameter pages preserves horizontal alignment and rounded panel corners', async ({
@@ -320,7 +318,7 @@ test('switching model and parameter pages preserves horizontal alignment and rou
   await expect(workbench.locator('.config-context')).toHaveCount(0);
   const modelLeft = await workbench.evaluate((element) => element.getBoundingClientRect().left);
   await navigation.getByRole('button', { name: /参数调节/ }).click();
-  await expect(page.locator('.config-section')).toHaveCount(5);
+  await expect(page.locator('.config-section')).toHaveCount(3);
   const parameterLeft = await workbench.evaluate((element) => element.getBoundingClientRect().left);
   expect(parameterLeft).toBeCloseTo(modelLeft, 1);
   await expect
@@ -328,13 +326,13 @@ test('switching model and parameter pages preserves horizontal alignment and rou
     .toBe(true);
   await expect(page.locator('.config-section').first()).toHaveCSS('overflow', 'hidden');
   await page.screenshot({ path: testInfo.outputPath('parameter-panel-corners.png') });
-  await page.getByRole('combobox', { name: '任务类型' }).click();
+  await page.getByRole('combobox', { name: '识别语言', exact: true }).click();
   await expect(page.locator('.config-section').first()).toHaveCSS('overflow', 'visible');
-  await expect(page.getByRole('option', { name: '原声转录' })).toBeVisible();
-  await page.getByRole('combobox', { name: '任务类型' }).press('Escape');
+  await expect(page.getByRole('option', { name: '自动检测' })).toBeVisible();
+  await page.getByRole('combobox', { name: '识别语言', exact: true }).press('Escape');
   const lastMode = page.getByRole('combobox', { name: '每窗口最大新 token 数模式' });
   await lastMode.click();
-  await expect(page.locator('.config-section').nth(1)).toHaveCSS('overflow', 'visible');
+  await expect(page.locator('.config-section').first()).toHaveCSS('overflow', 'visible');
   const defaultLimit = page.getByRole('option', { name: '模型默认上限' });
   await expect(defaultLimit).toBeVisible();
   expect(
@@ -354,7 +352,7 @@ test('switching model and parameter pages preserves horizontal alignment and rou
   );
   await navigation.getByRole('button', { name: /参数调节/ }).click();
   const configuration = page.locator('.configuration-view');
-  const lastField = page.locator('.config-section').nth(1).locator('.config-field').last();
+  const lastField = page.locator('.config-section').first().locator('.config-field').last();
   for (const width of [850, 540]) {
     await configuration.evaluate((element, nextWidth) => {
       (element as HTMLElement).style.width = `${nextWidth}px`;
@@ -363,7 +361,77 @@ test('switching model and parameter pages preserves horizontal alignment and rou
       const style = getComputedStyle(element);
       return [parseFloat(style.borderBottomLeftRadius), parseFloat(style.borderBottomRightRadius)];
     });
-    expect(corners[0]).toBeGreaterThan(0);
-    expect(corners[1] > 0).toBe(width === 540);
+    expect(corners[1]).toBeGreaterThan(0);
+    expect(corners[0] > 0).toBe(width === 540);
   }
+});
+
+test('legacy desktop history remains readable and cannot resubmit retired models', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '切换为深色主题' }).click();
+  const key = 'whisper-subtitle.preview-state.v1';
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), key)).not.toBeNull();
+  await page.evaluate((key) => {
+    const original = JSON.parse(localStorage.getItem(key)!);
+    const modelId = 'large-v3-turbo';
+    const overrides = { beam_size: 9 };
+    const parameters = { ...original.preferences.parameters, ...overrides };
+    original.preferences = {
+      ...original.preferences,
+      modelId,
+      selectedModelId: modelId,
+      overrides,
+      parameters,
+      parameterProfiles: { [`${modelId}:cn`]: overrides },
+      executionOptions: { device: 'cpu', compute_type: 'int8' },
+    };
+    const source = original.tasks[0];
+    original.tasks = [
+      {
+        ...source,
+        title: 'legacy.wav',
+        status: 'completed',
+        modelId,
+        draft: { ...source.draft, modelId, overrides, effectiveParameters: parameters },
+      },
+    ];
+    localStorage.setItem(key, JSON.stringify(original));
+  }, key);
+  await page.reload();
+  await expect(page.getByText(/旧模型已下线/).first()).toBeVisible();
+  await expect(page.getByText(/Qwen3-ASR 1.7B · 本地离线处理/).first()).toBeVisible();
+  await page.getByRole('button', { name: /任务监控与记录/ }).click();
+  await page
+    .getByLabel('任务监控与历史记录')
+    .getByRole('button', { name: /历史记录/ })
+    .click();
+  await expect(page.getByRole('button', { name: /重新转录 legacy/ })).toHaveCount(0);
+  await page
+    .getByRole('group', { name: 'legacy.wav 的操作' })
+    .getByRole('button', { name: '查看 legacy.wav 详情' })
+    .click();
+  const details = page.getByRole('dialog');
+  await expect(details).toContainText('large-v3-turbo（已下线）');
+  await expect(details).toContainText('beam_size');
+  await expect(details).toContainText('此配置仅供查阅');
+  await expect(details.getByRole('button', { name: /载入原配置|继续转录/ })).toHaveCount(0);
+});
+
+test('language picker follows the active word alignment capabilities and stays keyboard accessible', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '前往参数调节' }).click();
+  const picker = page.getByRole('combobox', { name: '识别语言', exact: true });
+  await picker.click();
+  await expect(page.getByRole('option', { name: /· ar/ })).toBeEnabled();
+  await picker.press('End');
+  await expect(page.getByRole('option', { name: /· ro/ })).toBeInViewport();
+  await picker.press('Escape');
+  await page.getByRole('checkbox', { name: '词级时间戳' }).check();
+  await picker.click();
+  await expect(page.getByRole('option', { name: /· ar/ })).toBeDisabled();
+  await expect(page.getByRole('option', { name: /· ja/ })).toBeEnabled();
 });

@@ -86,7 +86,7 @@ async def check_mcp(command, cwd, env, source, output):
                     return status
                 await asyncio.sleep(.1)
 
-        assert any(m["model"] == "large-v3-turbo" and m["available"]
+        assert any(m["model"] == "qwen3-asr-1.7b" and m["available"]
                    for m in (await call("list_models"))["models"])
         options = dict(path=str(source), preset="cn2", policy="skip")
         scan = await call("scan_media", **options, limit=1)

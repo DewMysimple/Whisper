@@ -1,2 +1,3 @@
-Hello, this is a Whisper Transcription Regression Test.
+Hello.
+This is a whisper transcription regression test.
 The quick brown fox jumps over the lazy dog.

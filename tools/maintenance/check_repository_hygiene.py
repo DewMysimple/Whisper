@@ -25,8 +25,8 @@ GENERATED_PREFIXES = (
 )
 IGNORE_PROBES = (
     "build/.repository-hygiene-probe",
-    "dist/WhisperSubtitle/.repository-hygiene-probe",
-    "dist/WhisperSubtitle.zip",
+    "dist/Whisper/.repository-hygiene-probe",
+    "dist/Whisper.zip",
     "models/.repository-hygiene-probe",
     "node_modules/.repository-hygiene-probe",
     "whisper_env/.repository-hygiene-probe",

@@ -26,7 +26,7 @@ class ManualTimer:
         self.function(*self.args)
 
 
-@pytest.mark.parametrize("replacement", ["large-v3-turbo", "qwen3-asr-0.6b"])
+@pytest.mark.parametrize("replacement", ["qwen3-asr-1.7b", "qwen3-asr-0.6b"])
 def test_cancelled_timer_cannot_release_reused_or_replaced_model(monkeypatch, replacement):
     monkeypatch.setattr("whisper_subtitle.worker.model_cache.threading.Timer", ManualTimer)
     closed = []
@@ -37,7 +37,7 @@ def test_cancelled_timer_cannot_release_reused_or_replaced_model(monkeypatch, re
         engine_loader=lambda h, loc, model: SimpleNamespace(close=lambda: closed.append(model)),
     )
     try:
-        cache.load("large-v3-turbo")
+        cache.load("qwen3-asr-1.7b")
         stale = cache._timer
         with cache.acquire(replacement):
             stale.fire()
@@ -51,13 +51,7 @@ def test_cancelled_timer_cannot_release_reused_or_replaced_model(monkeypatch, re
         assert cache._timer is current
         current.fire()
         assert not cache.loaded
-        assert closed == (["large-v3-turbo"] if replacement == "large-v3-turbo"
-                          else ["large-v3-turbo", replacement])
+        assert closed == (["qwen3-asr-1.7b"] if replacement == "qwen3-asr-1.7b"
+                          else ["qwen3-asr-1.7b", replacement])
     finally:
         cache.close()
-
-
-def test_hardware_compatibility_import_is_the_same_contract():
-    from whisper_subtitle.infrastructure.hardware import HardwareInfo as LegacyHardwareInfo
-
-    assert LegacyHardwareInfo is HardwareInfo

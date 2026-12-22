@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 
 import type { TaskSnapshot } from '../contracts/desktop';
 import { getModelLabel, supportsDecodingDiagnostics } from '../data/models';
-import { getPreset, transcriptionTaskLabel } from '../data/presets';
+import { getPreset, historicalTaskLabel } from '../data/presets';
 import { formatResolvedHardware } from '../state/hardware';
 import {
   formatDurationSummary,
@@ -13,7 +13,7 @@ import {
 import { formatTaskCreatedAt, taskStatusLabel, taskStatusTone } from '../state/taskHistory';
 import { formatTaskStage } from '../state/taskStage';
 import { canResumeTask, useWorkspace } from '../state/workspace';
-import { taskOutputPaths } from '../state/workspaceTaskState';
+import { hasReusableDraft, taskOutputPaths } from '../state/workspaceTaskState';
 import { TaskRestoreDialog } from './tasks/TaskRestoreDialog';
 import { useDialogFocus } from './useDialogFocus';
 import { Button, IconButton } from './Button';
@@ -115,7 +115,7 @@ function TaskDetailContent({ task }: { task: TaskSnapshot }) {
           {[
             [
               '转录模式',
-              `${getPreset(task.presetId).label} · ${transcriptionTaskLabel(task.draft?.effectiveParameters.task)}`,
+              `${getPreset(task.presetId).label} · ${historicalTaskLabel(task.draft?.effectiveParameters)}`,
             ],
             ['模型', getModelLabel(task.modelId)],
             ['执行硬件', formatResolvedHardware(task.hardware)],
@@ -202,7 +202,7 @@ function TaskDetailContent({ task }: { task: TaskSnapshot }) {
 
         <section className="detail-section">
           <h3>生效参数</h3>
-          {parameters?.hotwords?.trim() ? (
+          {typeof parameters?.hotwords === 'string' && parameters.hotwords.trim() ? (
             <p className="parameter-status-note">
               术语提示已启用 · {countHotwords(parameters.hotwords)} 个词条 ·
               仅用于识别提示，不会强制替换
@@ -430,7 +430,10 @@ function TaskDetailContent({ task }: { task: TaskSnapshot }) {
         </section>
 
         <footer>
-          {task.draft && task.status !== 'running' && task.status !== 'queued' && (
+          {task.draft && !hasReusableDraft(task) && (
+            <span>此配置仅供查阅，请使用当前模型新建转录。</span>
+          )}
+          {hasReusableDraft(task) && task.status !== 'running' && task.status !== 'queued' && (
             <Button
               onClick={() => {
                 if (resumable) {

@@ -31,7 +31,13 @@ export function handleWorkspaceEvent(
     return;
   }
   if (event.type === 'host.status') {
-    set({ hostStatus: event.status, lastError: event.status.error });
+    // Startup can resolve immediately after loading historical data. A healthy
+    // host may clear its own earlier error, but not the migration notice.
+    set((state) => ({
+      hostStatus: event.status,
+      lastError:
+        event.status.error ?? (state.lastError === state.hostStatus.error ? null : state.lastError),
+    }));
     if (event.status.state === 'failed' || event.status.state === 'stopped') {
       // The Host clears its active tasks on disconnect; no terminal Worker events follow.
       for (const task of get().tasks) {

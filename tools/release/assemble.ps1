@@ -26,12 +26,12 @@ if ($OutputRoot) {
     }
     $DistRoot = $candidate
 }
-$ApplicationRoot = Join-Path $DistRoot "WhisperSubtitle"
-$ArchivePath = Join-Path $DistRoot "WhisperSubtitle.zip"
-$ChecksumPath = Join-Path $DistRoot "WhisperSubtitle.sha256"
+$ApplicationRoot = Join-Path $DistRoot "Whisper"
+$ArchivePath = Join-Path $DistRoot "Whisper.zip"
+$ChecksumPath = Join-Path $DistRoot "Whisper.sha256"
 $InstallerRoot = Join-Path $DistRoot "installer"
-$CliExe = Join-Path $StageRoot "WhisperSubtitle-CLI.exe"
-$WorkerExe = Join-Path $InternalStage "worker\whisper-subtitle-worker.exe"
+$CliExe = Join-Path $StageRoot "Whisper-CLI.exe"
+$WorkerExe = Join-Path $InternalStage "worker\whisper-worker.exe"
 $DistributionStage = Join-Path $InternalStage "distribution"
 $PythonSbom = Join-Path $DistributionStage "sbom-python.cdx.json"
 $UserGuideSource = Join-Path $PSScriptRoot "user_guide.zh-CN.md"
@@ -71,14 +71,14 @@ function Resolve-WebView2Installer([string]$Candidate) {
     return $resolved
 }
 
-foreach ($required in @($Python, $WorkerExe, $CliExe, $PythonSbom, (Join-Path $InternalStage "models\large-v3-turbo\model.bin"))) {
+foreach ($required in @($Python, $WorkerExe, $CliExe, $PythonSbom, (Join-Path $InternalStage "models"))) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Release stage is incomplete: $required" }
 }
 
 Push-Location $RepositoryRoot
 try {
     $running = Get-Process | Where-Object { -not $_.HasExited -and $_.Path -and $_.Path.StartsWith(($ApplicationRoot + "\"), [System.StringComparison]::OrdinalIgnoreCase) }
-    if ($running) { throw "Close the running WhisperSubtitle before replacing $ApplicationRoot, or choose -OutputRoot for a separate validation build." }
+    if ($running) { throw "Close the running Whisper before replacing $ApplicationRoot, or choose -OutputRoot for a separate validation build." }
     New-Item -ItemType Directory -Force -Path $DistRoot | Out-Null
     Remove-GeneratedPath -Path $PortableStage -RepositoryRoot $RepositoryRoot -AllowedRoots @($BuildRoot)
 
@@ -125,23 +125,23 @@ try {
     try {
         $env:WHISPER_SUBTITLE_BUILD_REVISION = Get-ReleaseBuildRevision
         $env:WHISPER_SUBTITLE_BUILD_TIME = Get-ReleaseBuildTime
-        corepack pnpm --filter @whisper-subtitle/web build
+        corepack pnpm --filter @whisper/web build
         Assert-LastExitCode "React production build"
         $env:WHISPER_SUBTITLE_BUILD_TIME = Get-ReleaseBuildTime
-        corepack pnpm --filter @whisper-subtitle/desktop tauri build --no-bundle --config $ReleaseConfig
+        corepack pnpm --filter @whisper/desktop tauri build --no-bundle --config $ReleaseConfig
         Assert-LastExitCode "Tauri portable executable build"
     } finally {
         $env:WHISPER_SUBTITLE_BUILD_REVISION = $PreviousBuildRevision
         $env:WHISPER_SUBTITLE_BUILD_TIME = $PreviousBuildTime
     }
-    $DesktopExe = Join-Path $RepositoryRoot "apps\desktop\src-tauri\target\release\whisper-subtitle-desktop.exe"
+    $DesktopExe = Join-Path $RepositoryRoot "apps\desktop\src-tauri\target\release\whisper-desktop.exe"
 
     New-Item -ItemType Directory -Force -Path $PortableStage | Out-Null
     Copy-Item -LiteralPath $CliExe -Destination $PortableStage
-    Copy-Item -LiteralPath $DesktopExe -Destination (Join-Path $PortableStage "WhisperSubtitle.exe")
+    Copy-Item -LiteralPath $DesktopExe -Destination (Join-Path $PortableStage "Whisper.exe")
     Copy-Item -LiteralPath $InternalStage -Destination (Join-Path $PortableStage "_internal") -Recurse
     Copy-Item -LiteralPath $UserGuideSource -Destination (Join-Path $PortableStage $UserGuideFileName)
-    $PortableCli = Join-Path $PortableStage "WhisperSubtitle-CLI.exe"
+    $PortableCli = Join-Path $PortableStage "Whisper-CLI.exe"
     & $PortableCli check
     Assert-LastExitCode "portable CLI dependency and model check"
     & $PortableCli watch --help
@@ -163,20 +163,20 @@ try {
     }
     Move-Item -LiteralPath $PortableStage -Destination $ApplicationRoot
     $ApplicationManifest = Join-Path $ApplicationRoot "_internal\release-manifest.json"
-    $keyFiles = @((Join-Path $ApplicationRoot "WhisperSubtitle.exe"), (Join-Path $ApplicationRoot "WhisperSubtitle-CLI.exe"), $ApplicationManifest)
+    $keyFiles = @((Join-Path $ApplicationRoot "Whisper.exe"), (Join-Path $ApplicationRoot "Whisper-CLI.exe"), $ApplicationManifest)
     if ($IncludeArchive) {
         & $Python "tools/release/create_portable_archive.py" $ApplicationRoot $ArchivePath
         Assert-LastExitCode "portable ZIP archive"
         $keyFiles += $ArchivePath
     }
     if ($IncludeInstaller) {
-        corepack pnpm --filter @whisper-subtitle/desktop tauri build --bundles nsis --config $ReleaseConfig
+        corepack pnpm --filter @whisper/desktop tauri build --bundles nsis --config $ReleaseConfig
         Assert-LastExitCode "NSIS offline installer build"
         $Installer = Get-ChildItem -LiteralPath "apps/desktop/src-tauri/target/release/bundle/nsis" -Filter "*.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if (-not $Installer) { throw "NSIS installer was not produced" }
         $InstallerInternal = Join-Path $InstallerRoot "_internal"
         New-Item -ItemType Directory -Force -Path (Join-Path $InstallerInternal "models") | Out-Null
-        Copy-Item -LiteralPath $Installer.FullName -Destination (Join-Path $InstallerRoot "WhisperSubtitle-Setup.exe")
+        Copy-Item -LiteralPath $Installer.FullName -Destination (Join-Path $InstallerRoot "Whisper-Setup.exe")
         Copy-Item -Path (Join-Path $InternalStage "models\*") -Destination (Join-Path $InstallerInternal "models") -Recurse
         Copy-Item -LiteralPath $DistributionStage -Destination (Join-Path $InstallerInternal "distribution") -Recurse
         Copy-Item -LiteralPath $ResolvedWebView2Installer -Destination (Join-Path $InstallerInternal "distribution\MicrosoftEdgeWebView2RuntimeInstallerX64.exe")
@@ -184,7 +184,7 @@ try {
         $InstallerManifest = Join-Path $InstallerInternal "release-manifest.json"
         & $Python "tools/release/generate_release_manifest.py" $InstallerRoot $InstallerManifest --version $Version
         Assert-LastExitCode "offline installer media manifest"
-        $keyFiles += Join-Path $InstallerRoot "WhisperSubtitle-Setup.exe"
+        $keyFiles += Join-Path $InstallerRoot "Whisper-Setup.exe"
         $keyFiles += $InstallerManifest
     }
 

@@ -71,7 +71,7 @@ def verify_manifest(root: Path, manifest: Path) -> int:
             assert_unlinked(Path(parent) / name)
         actual.update((Path(parent) / name).relative_to(root).as_posix() for name in files)
     payload = json.loads(manifest.read_text(encoding="utf-8"))
-    if payload.get("product") != "WhisperSubtitle" or payload.get("schemaVersion") != 1:
+    if payload.get("product") != "Whisper" or payload.get("schemaVersion") != 1:
         raise ValueError("Unrecognized release manifest")
     expected = {manifest.relative_to(root).as_posix()}
     for row in payload["files"]:
@@ -84,11 +84,13 @@ def verify_manifest(root: Path, manifest: Path) -> int:
         expected.add(name)
         if path.stat().st_size != row["size"] or sha256(path) != row["sha256"]:
             raise ValueError(f"Release file mismatch: {name}")
-    required = {"WhisperSubtitle.exe", "WhisperSubtitle-CLI.exe", "_internal/worker/whisper-subtitle-worker.exe"}
+    required = {"Whisper.exe", "Whisper-CLI.exe", "_internal/worker/whisper-worker.exe"}
     if "modelIds" in payload:
         verify_selected_models(root, payload["modelIds"])
     else:
-        required.add("_internal/models/large-v3-turbo/model.bin")
+        from whisper_subtitle.domain.models import SUPPORTED_MODEL_IDS
+
+        verify_selected_models(root, list(SUPPORTED_MODEL_IDS))
     if not required.issubset(expected):
         raise ValueError("Portable release is missing required runtime files")
     if actual != expected:
@@ -103,6 +105,11 @@ def generate_manifest(root: Path, output: Path, version: str, model_ids: list[st
     assert_unlinked(output)
     if model_ids is not None:
         verify_selected_models(root, model_ids)
+    runtime = root / "_internal/worker/_internal"
+    for package in ("transformers/models/whisper", "onnxruntime/transformers/models/whisper",
+                    "faster_whisper", "ctranslate2"):
+        if (runtime / package).exists():
+            raise ValueError(f"Retired ASR package in portable runtime: {package}")
     files = []
     for path in sorted(root.rglob("*")):
         assert_unlinked(path)
@@ -110,7 +117,7 @@ def generate_manifest(root: Path, output: Path, version: str, model_ids: list[st
             continue
         files.append({"path": path.relative_to(root).as_posix(),
                       "size": path.stat().st_size, "sha256": sha256(path)})
-    payload = {"schemaVersion": 1, "product": "WhisperSubtitle", "version": version, "files": files}
+    payload = {"schemaVersion": 1, "product": "Whisper", "version": version, "files": files}
     if model_ids is not None:
         payload["modelIds"] = model_ids
     output.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

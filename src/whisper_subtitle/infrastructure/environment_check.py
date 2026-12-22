@@ -10,7 +10,7 @@ from ..domain.models import SUPPORTED_MODEL_IDS
 from ..paths import AppPaths, get_app_paths
 
 
-REQUIRED_MODULES = ("psutil", "faster_whisper", "ctranslate2", "opencc")
+REQUIRED_MODULES = ("psutil", "torch", "transformers", "av", "numpy", "silero_vad", "onnxruntime", "opencc")
 WORKER_REQUIRED_MODULES = REQUIRED_MODULES
 SUPPORTED_MODEL_LABEL = "、".join(SUPPORTED_MODEL_IDS)
 

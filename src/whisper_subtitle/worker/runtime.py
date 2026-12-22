@@ -25,7 +25,7 @@ from ..infrastructure.output_store import (
     select_configurable_outputs,
 )
 from ..infrastructure.performance import PerformanceMonitor
-from ..infrastructure.whisper_engine import DEFAULT_MODEL_NAME
+from ..domain.models import DEFAULT_MODEL_ID
 from ..protocol import (
     CommandMessage,
     CommandMethod,
@@ -212,7 +212,7 @@ class WorkerRuntime:
                 "platform": platform.platform(),
             }
             try:
-                model_id = str(command.params.get("model_id") or DEFAULT_MODEL_NAME)
+                model_id = str(command.params.get("model_id") or DEFAULT_MODEL_ID)
                 probe = self._hardware_capabilities or backend_hardware_detector(model_id).capabilities
                 result["hardware_capabilities"] = probe()
             except Exception as exc:
@@ -248,7 +248,7 @@ class WorkerRuntime:
                 )
 
         if command.method is CommandMethod.MODEL_LOAD:
-            model_id = str(command.params.get("model_id") or DEFAULT_MODEL_NAME)
+            model_id = str(command.params.get("model_id") or DEFAULT_MODEL_ID)
             loaded_new = self._model_cache.load(
                 model_id,
                 request_id=command.request_id,
@@ -379,7 +379,7 @@ class WorkerRuntime:
         self._check_start_cancel(cancel)
         began = time.monotonic()
         self._log_start(command.request_id, "worker_validation", command_wait_ms=round((began - received_at) * 1000, 2))
-        model_id = str(command.params.get("model_id") or DEFAULT_MODEL_NAME)
+        model_id = str(command.params.get("model_id") or DEFAULT_MODEL_ID)
         profile = command.params["profile"]
         try:
             preset = derive_preset(
@@ -472,7 +472,7 @@ class WorkerRuntime:
             duration for _readable, duration, _error in media_inspections
         )
 
-        # The Windows process must perform the first faster-whisper/CTranslate2
+        # The Windows process must perform the first inference library
         # lazy import and model initialization on the main command thread.
         # Loading a model for the first time from the dispatcher while this
         # thread blocks on the next stdin line can deadlock some runtimes.
@@ -631,7 +631,7 @@ class WorkerRuntime:
         if current > 0:
             data["media_index"] = current
         if media_progress_percent is not None:
-            # faster-whisper can surface NumPy scalar timing values. Normalize
+            # Inference libraries can surface NumPy scalar timing values. Normalize
             # them at the IPC boundary so the strict JSON envelope never sees
             # a third-party numeric scalar.
             data["media_progress_percent"] = round(float(media_progress_percent), 2)

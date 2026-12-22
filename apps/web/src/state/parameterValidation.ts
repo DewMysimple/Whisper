@@ -57,14 +57,8 @@ function matchesRule(value: unknown, rule: ParameterRule): boolean {
 
 export function isParameterValue(key: keyof EditableParameters, value: unknown): boolean {
   // Existing version-one profiles use empty prompt text to mean inherited.
-  if ((key === 'initial_prompt' || key === 'hotwords' || key === 'prefix') && value === '')
-    return true;
-  if (!matchesRule(value, PARAMETER_RULES[key])) return false;
-  return (
-    key !== 'temperature' ||
-    !Array.isArray(value) ||
-    value.every((item: number, index) => index === 0 || value[index - 1] < item)
-  );
+  if ((key === 'initial_prompt' || key === 'hotwords') && value === '') return true;
+  return Object.hasOwn(PARAMETER_RULES, key) && matchesRule(value, PARAMETER_RULES[key]);
 }
 
 export function isParameterOverrides(value: unknown): value is Partial<EditableParameters> {

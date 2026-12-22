@@ -62,7 +62,7 @@ it('preserves a live task across effect remounts and ignores a stale initial sta
       elapsed: '00:00',
       sourceCount: 1,
       presetId: 'cn',
-      modelId: 'large-v3-turbo',
+      modelId: 'qwen3-asr-1.7b',
       isCustom: false,
       createdAt: new Date().toISOString(),
     },

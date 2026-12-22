@@ -66,7 +66,7 @@ def test_runner_reads_probe_contract_and_actual_output_formats(monkeypatch, tmp_
     media.write_bytes(b"unit test only")
     result = runner.run_sample(SimpleNamespace(model_dir=tmp_path, worker_executable=None, timeout=10),
         {"id": "fixture", "resolved_path": media, "preset_id": "en_v1", "category": "test", "reference_text": "hello"},
-        "large-v3-turbo", tmp_path / "output", None)
+        "qwen3-asr-1.7b", tmp_path / "output", None)
     assert result["status"] == "completed"
     assert result["metrics"]["duration_seconds"] == 1.
     assert result["metrics"]["cer"] == 0

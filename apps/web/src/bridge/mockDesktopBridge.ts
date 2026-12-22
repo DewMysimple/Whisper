@@ -20,8 +20,8 @@ import type {
 } from '../contracts/desktop';
 import { PERFORMANCE_POLL_INTERVAL_MS } from '../state/performanceWindow';
 import { formatElapsedSeconds } from '../state/taskTiming';
-import { MODEL_IDS, DEFAULT_MODEL_ID } from '../contracts/desktop';
-import { getModelLabel, isQwenModel } from '../data/models';
+import { MODEL_IDS } from '../contracts/desktop';
+import { getModelLabel } from '../data/models';
 import { isCustomTaskDraft } from '../state/workspaceDraft';
 import { executionDevice, executionProblem } from '../state/executionOptions';
 
@@ -153,7 +153,7 @@ export class MockDesktopBridge implements DesktopBridge {
 
   async exportWorkerLogs(content: string): Promise<string | null> {
     void content;
-    return 'C:\\Users\\Mock\\Desktop\\WhisperSubtitle-WorkerLog-20260722-020000.txt';
+    return 'C:\\Users\\Mock\\Desktop\\Whisper-WorkerLog-20260722-020000.txt';
   }
 
   async clearWorkerLogs(): Promise<void> {
@@ -174,19 +174,13 @@ export class MockDesktopBridge implements DesktopBridge {
   }
 
   async listLocalModels(): Promise<LocalModelDescriptor[]> {
-    const installed = new Set<ModelId>([
-      'medium',
-      'large-v3-turbo',
-      'qwen3-asr-1.7b',
-      'qwen3-asr-0.6b',
-    ]);
     return MODEL_IDS.map((id) => ({
       id,
       label: getModelLabel(id),
-      installed: installed.has(id),
-      path: installed.has(id) ? `D:\\WhisperSubtitle\\models\\${id}` : null,
-      sizeBytes: installed.has(id) ? (id === 'medium' ? 1_532_000_000 : 1_620_000_000) : null,
-      detail: installed.has(id) ? '本地模型完整，可离线加载' : `请放入 models\\${id}`,
+      installed: true,
+      path: `D:\\Whisper\\models\\${id}`,
+      sizeBytes: id === 'qwen3-asr-1.7b' ? 3_450_000_000 : 1_220_000_000,
+      detail: '本地模型完整，可离线加载',
     }));
   }
 
@@ -198,7 +192,8 @@ export class MockDesktopBridge implements DesktopBridge {
     return { shutdown: true };
   }
 
-  async getHardwareCapabilities(modelId: ModelId = DEFAULT_MODEL_ID) {
+  async getHardwareCapabilities(modelId?: ModelId) {
+    void modelId;
     return {
       cpuThreads: 28,
       devices: [
@@ -206,23 +201,13 @@ export class MockDesktopBridge implements DesktopBridge {
           device: 'cpu' as const,
           deviceIndex: 0,
           name: 'Intel Core i7 · 演示',
-          computeTypes: isQwenModel(modelId) ? ['float32'] : ['int8', 'int8_float32', 'float32'],
+          computeTypes: ['float32'],
         },
         {
           device: 'cuda' as const,
           deviceIndex: 0,
           name: 'RTX 5070 Ti · 演示',
-          computeTypes: isQwenModel(modelId)
-            ? ['bfloat16', 'float16', 'float32']
-            : [
-                'float16',
-                'float32',
-                'int8',
-                'int8_float16',
-                'int8_float32',
-                'bfloat16',
-                'int8_bfloat16',
-              ],
+          computeTypes: ['bfloat16', 'float16', 'float32'],
         },
       ],
     };
@@ -293,12 +278,8 @@ export class MockDesktopBridge implements DesktopBridge {
           execution.compute_type && execution.compute_type !== 'auto'
             ? execution.compute_type
             : device.device === 'cuda'
-              ? isQwenModel(draft.modelId)
-                ? 'bfloat16'
-                : 'float16'
-              : isQwenModel(draft.modelId)
-                ? 'float32'
-                : 'int8',
+              ? 'bfloat16'
+              : 'float32',
         cpuThreads: execution.cpu_threads ?? (device.device === 'cuda' ? 0 : 4),
       },
       mediaPaths,

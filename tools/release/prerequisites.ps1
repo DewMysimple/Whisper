@@ -51,7 +51,7 @@ function Resolve-ReleaseCargo {
     throw "cargo.exe was not found on PATH or below CARGO_HOME. Desktop builds require the Rust MSVC toolchain and Visual Studio C++ Build Tools."
 }
 
-function Test-ReleasePrerequisites([string]$RepositoryRoot, [string]$BootstrapPython, [string]$ModelDir, [bool]$IncludeQwen) {
+function Test-ReleasePrerequisites([string]$RepositoryRoot, [string]$BootstrapPython, [string]$ModelDir) {
     $problems = [System.Collections.Generic.List[string]]::new()
     $python = $null
     try {
@@ -66,7 +66,6 @@ function Test-ReleasePrerequisites([string]$RepositoryRoot, [string]$BootstrapPy
         $problems.Add("Offline model directory is missing: $modelSource. Pass -ModelDir <existing-model-directory> or set WHISPER_SUBTITLE_MODEL_DIR. Models are not downloaded automatically.")
     } elseif ($python) {
         $modelArguments = @("--source", $modelSource)
-        if ($IncludeQwen) { $modelArguments += "--include-qwen" }
         # Windows PowerShell 5 treats native stderr as ErrorRecords. Capture it
         # without interrupting the remaining prerequisite checks.
         $previousPreference = $ErrorActionPreference

@@ -9,7 +9,7 @@ import pytest
 
 from whisper_subtitle.domain.contracts import ProgressEvent
 from whisper_subtitle.domain.presets import EDITABLE_PARAMETER_RULES
-from whisper_subtitle.domain.parameters import SPECIAL_PARAMETERS
+from whisper_subtitle.domain.parameters import LANGUAGE_CODES, SPECIAL_PARAMETERS
 from whisper_subtitle.presentation.console import progress_event_payload
 from whisper_subtitle.protocol import (
     PROTOCOL_SCHEMA_VERSION,
@@ -112,7 +112,7 @@ def test_execution_schema_and_domain_share_supported_values_and_bounds():
 
 @pytest.mark.parametrize(
     "execution",
-    [None, [], {"device": "metal"}, {"compute_type": "default"},
+    [None, [], {"device": "metal"}, {"compute_type": "default"}, {"compute_type": "int8"},
      {"cpu_threads": -1}, {"cpu_threads": 257}, {"cpu_threads": True},
      {"cpu_threads": 1.5}, {"device_index": -1}, {"device_index": 32},
      {"device_index": False}, {"parallel_workers": 2}],
@@ -125,7 +125,7 @@ def test_start_rejects_invalid_execution_settings(execution):
 
 
 def test_execution_settings_are_partial_and_frozen():
-    for settings in ({}, {"cpu_threads": 0}, {"device": "cuda", "compute_type": "int8_float16", "device_index": 1}):
+    for settings in ({}, {"cpu_threads": 0}, {"device": "cuda", "compute_type": "bfloat16", "device_index": 1}):
         params = start_params()
         original = dict(settings)
         params["execution"] = settings
@@ -140,7 +140,7 @@ def queued(task_id="task-1") -> EventMessage:
         {
             "position": 0,
             "input_count": 2,
-            "effective_parameters": {"language": "zh", "beam_size": 5},
+            "effective_parameters": {"language": "zh", "chunk_length": 30},
         },
         request_id="req-1",
         task_id=task_id,
@@ -240,13 +240,13 @@ def test_schema_parameter_boundaries_match_worker_domain_validation():
     for name, (expected_type, minimum, maximum) in EDITABLE_PARAMETER_RULES.items():
         rule = properties[name]
         rule = rule.get("anyOf", [rule])[0]
-        rule = rule.get("oneOf", [rule])[0]
         if expected_type is bool:
             assert rule["type"] == "boolean"
             continue
         assert rule["minimum"] == minimum
         assert rule["maximum"] == maximum
-    assert properties["task"]["enum"] == ["transcribe", "translate"]
+    assert "task" not in properties
+    assert properties["language"]["anyOf"][0]["enum"] == list(LANGUAGE_CODES)
     assert properties["initial_prompt"]["anyOf"][0]["maxLength"] == 4000
     assert properties["hotwords"]["anyOf"][0]["maxLength"] == 4000
 
@@ -272,9 +272,9 @@ def test_transcription_start_round_trips_structured_paths_and_custom_overrides()
         CommandMethod.TRANSCRIPTION_START,
         start_params(
             overrides={
-                "beam_size": 8,
-                "temperature": 0.2,
-                "condition_on_previous_text": False,
+                "chunk_length": 8,
+                "vad_threshold": 0.2,
+                "word_timestamps": False,
             },
             mode="custom",
         ),
@@ -289,52 +289,24 @@ def test_transcription_start_round_trips_structured_paths_and_custom_overrides()
     assert parsed.params["profile"]["base_preset_id"] == "cn2"
     assert parsed.params["output"]["markdown"]["enabled"] is False
     with pytest.raises(TypeError):
-        parsed.params["profile"]["overrides"]["beam_size"] = 10
+        parsed.params["profile"]["overrides"]["chunk_length"] = 10
 
 
-def test_transcription_start_accepts_english_translation_and_guidance_overrides():
-    params = start_params(
-        overrides={
-            "task": "translate",
-            "initial_prompt": "CTranslate2\nWebView2",
-            "hotwords": "WhisperSubtitle Large V3",
-            "repetition_penalty": 1.1,
-            "no_repeat_ngram_size": 3,
-            "prompt_reset_on_temperature": 0.7,
-            "temperature": 0.0,
-        }
-    )
+def test_transcription_start_accepts_english_guidance_overrides():
+    overrides = {"language": "en", "initial_prompt": "Qwen\nWebView2", "hotwords": "Whisper"}
+    params = start_params(overrides=overrides)
     params["profile"]["base_preset_id"] = "en_v2"
-    params["model_id"] = "large-v3"
-    parsed = CommandMessage(
-        "req-advanced-parameters",
-        CommandMethod.TRANSCRIPTION_START,
-        params,
-    )
-
-    assert parsed.params["profile"]["overrides"]["task"] == "translate"
-    assert parsed.params["profile"]["overrides"]["temperature"] == 0.0
+    params["model_id"] = "qwen3-asr-1.7b"
+    parsed = CommandMessage("req-guidance", CommandMethod.TRANSCRIPTION_START, params)
+    assert dict(parsed.params["profile"]["overrides"]) == overrides
 
 
-def test_transcription_start_rejects_translation_for_chinese_preset():
-    with pytest.raises(ProtocolValidationError):
-        CommandMessage(
-            "req-invalid-translation",
-            CommandMethod.TRANSCRIPTION_START,
-            start_params(overrides={"task": "translate"}),
-        )
-
-
-def test_transcription_start_rejects_translation_for_turbo_model():
+@pytest.mark.parametrize("preset", ["cn", "cn2", "en_v1", "en_v2"])
+def test_transcription_start_rejects_translation_for_all_presets(preset):
     params = start_params(overrides={"task": "translate"})
-    params["profile"]["base_preset_id"] = "en_v2"
-    params["model_id"] = "large-v3-turbo"
+    params["profile"]["base_preset_id"] = preset
     with pytest.raises(ProtocolValidationError):
-        CommandMessage(
-            "req-invalid-turbo-translation",
-            CommandMethod.TRANSCRIPTION_START,
-            params,
-        )
+        CommandMessage("req-invalid-translation", CommandMethod.TRANSCRIPTION_START, params)
 
 
 def test_transcription_model_id_is_optional_and_restricted_to_local_catalog():
@@ -344,11 +316,11 @@ def test_transcription_model_id_is_optional_and_restricted_to_local_catalog():
     assert "model_id" not in legacy.params
 
     params = start_params()
-    params["model_id"] = "medium"
+    params["model_id"] = "qwen3-asr-0.6b"
     selected = CommandMessage(
-        "req-medium-model", CommandMethod.TRANSCRIPTION_START, params
+        "req-light-model", CommandMethod.TRANSCRIPTION_START, params
     )
-    assert selected.params["model_id"] == "medium"
+    assert selected.params["model_id"] == "qwen3-asr-0.6b"
 
     params["model_id"] = "unknown-model"
     with pytest.raises(ProtocolValidationError):
@@ -359,16 +331,16 @@ def test_v1_model_commands_remain_compatible_without_hardware_preferences():
     model_load = CommandMessage(
         "req-model-load",
         CommandMethod.MODEL_LOAD,
-        {"model_id": "large-v3-turbo"},
+        {"model_id": "qwen3-asr-1.7b"},
     )
-    assert model_load.params["model_id"] == "large-v3-turbo"
+    assert model_load.params["model_id"] == "qwen3-asr-1.7b"
     assert CommandMessage("req-model-unload", CommandMethod.MODEL_UNLOAD, {}).params == {}
 
     with pytest.raises(ProtocolValidationError):
         CommandMessage(
             "req-model-hardware",
             CommandMethod.MODEL_LOAD,
-            {"model_id": "large-v3-turbo", "hardware": {"mode": "auto"}},
+            {"model_id": "qwen3-asr-1.7b", "hardware": {"mode": "auto"}},
         )
 
 
@@ -378,62 +350,42 @@ def test_task_queued_may_echo_the_frozen_model_id():
         {
             "position": 0,
             "input_count": 1,
-            "model_id": "small",
+            "model_id": "qwen3-asr-0.6b",
             "effective_parameters": {"language": "en"},
         },
         request_id="req-model-event",
         task_id="task-model-event",
     )
-    assert event.data["model_id"] == "small"
+    assert event.data["model_id"] == "qwen3-asr-0.6b"
 
-def test_mixed_recognition_strategy_is_frozen_and_limited_to_v3_chinese_presets():
+
+@pytest.mark.parametrize("model_id", ["tiny", "base", "small", "medium", "large-v3",
+                                      "large-v3-turbo", "qwen3-forced-aligner-0.6b"])
+def test_retired_models_and_aligner_cannot_be_requested(model_id):
+    for method in (CommandMethod.SYSTEM_ENVIRONMENT, CommandMethod.MODEL_LOAD,
+                   CommandMethod.TRANSCRIPTION_START):
+        params = start_params() if method is CommandMethod.TRANSCRIPTION_START else {}
+        params["model_id"] = model_id
+        with pytest.raises(ProtocolValidationError, match="model_id"):
+            CommandMessage("req-unsupported", method, params)
+
+
+def test_only_stable_recognition_can_be_requested_and_queued():
     params = start_params()
-    params["model_id"] = "large-v3"
-    params["profile"]["base_preset_id"] = "cn2"
-    params["recognition_strategy"] = "mixed_zh_en"
-    command = CommandMessage(
-        "req-mixed-strategy", CommandMethod.TRANSCRIPTION_START, params
-    )
-    assert command.params["recognition_strategy"] == "mixed_zh_en"
+    params["recognition_strategy"] = "stable_primary"
+    command = CommandMessage("req-stable", CommandMethod.TRANSCRIPTION_START, params)
+    assert command.params["recognition_strategy"] == "stable_primary"
+    data = {"position": 0, "input_count": 1, "recognition_strategy": "stable_primary",
+            "effective_parameters": {"language": "zh"}}
+    queued = EventMessage(EventCode.TASK_QUEUED, data, request_id="req-stable", task_id="task")
+    assert queued.data["recognition_strategy"] == "stable_primary"
 
-    queued = EventMessage(
-        EventCode.TASK_QUEUED,
-        {
-            "position": 0,
-            "input_count": 1,
-            "recognition_strategy": "mixed_zh_en",
-            "effective_parameters": {"language": "zh"},
-        },
-        request_id="req-mixed-strategy",
-        task_id="task-mixed-strategy",
-    )
-    assert queued.data["recognition_strategy"] == "mixed_zh_en"
-
-    english = start_params()
-    english["profile"]["base_preset_id"] = "en_v2"
-    english["recognition_strategy"] = "mixed_zh_en"
-    with pytest.raises(ProtocolValidationError):
-        CommandMessage(
-            "req-mixed-english", CommandMethod.TRANSCRIPTION_START, english
-        )
-
-    hidden_model = start_params()
-    hidden_model["model_id"] = "small"
-    hidden_model["profile"]["base_preset_id"] = "cn2"
-    hidden_model["recognition_strategy"] = "mixed_zh_en"
-    with pytest.raises(ProtocolValidationError):
-        CommandMessage(
-            "req-mixed-small", CommandMethod.TRANSCRIPTION_START, hidden_model
-        )
-
-    detail = start_params()
-    detail["model_id"] = "large-v3-turbo"
-    detail["profile"]["base_preset_id"] = "cn"
-    detail["recognition_strategy"] = "zh_detail_review"
-    command = CommandMessage(
-        "req-detail-strategy", CommandMethod.TRANSCRIPTION_START, detail
-    )
-    assert command.params["recognition_strategy"] == "zh_detail_review"
+    for strategy in ("mixed_zh_en", "zh_detail_review"):
+        params["recognition_strategy"] = data["recognition_strategy"] = strategy
+        with pytest.raises(ProtocolValidationError, match="recognition_strategy"):
+            CommandMessage("req-unsupported", CommandMethod.TRANSCRIPTION_START, params)
+        with pytest.raises(ProtocolValidationError, match="recognition_strategy"):
+            EventMessage(EventCode.TASK_QUEUED, data, request_id="req-stable", task_id="task")
 
 
 def test_worker_resolves_task_hardware_without_accepting_a_preference():
@@ -452,11 +404,11 @@ def test_worker_resolves_task_hardware_without_accepting_a_preference():
         {
             "position": 0,
             "input_count": 1,
-            "model_id": "large-v3-turbo",
+            "model_id": "qwen3-asr-1.7b",
             "hardware": {
                 "device": "cuda",
                 "device_index": 1,
-                "compute_type": "int8_float16",
+                "compute_type": "bfloat16",
                 "cpu_threads": 0,
             },
             "effective_parameters": {"language": "en"},
@@ -522,10 +474,10 @@ def test_each_non_start_command_has_a_stable_round_trip(method, params):
     "overrides",
     [
         {"unknown_option": 1},
-        {"beam_size": 0},
-        {"beam_size": True},
-        {"temperature": 1.1},
-        {"condition_on_previous_text": 1},
+        {"chunk_length": 0},
+        {"chunk_length": True},
+        {"vad_threshold": 1.1},
+        {"word_timestamps": 1},
         {"min_silence_duration_ms": -1},
     ],
 )
@@ -610,12 +562,12 @@ def test_worker_and_model_events_do_not_require_task_identity():
     )
     loading = EventMessage(
         EventCode.MODEL_LOADING,
-        {"model_id": "large-v3-turbo"},
+        {"model_id": "qwen3-asr-1.7b"},
     )
     model_ready = EventMessage(
         EventCode.MODEL_READY,
         {
-            "model_id": "large-v3-turbo",
+            "model_id": "qwen3-asr-1.7b",
             "device": "cuda",
             "compute_type": "float16",
         },
@@ -743,41 +695,7 @@ def test_task_progress_accepts_structured_quality_diagnostics():
         "fallback_segment_count": 1,
         "max_temperature": 0.4,
         "low_confidence_count": 1,
-        "recognition_strategy": "mixed_zh_en",
-        "secondary_pass_count": 1,
-        "replaced_region_count": 1,
-        "review_region_count": 0,
-        "rejected_region_count": 0,
-        "detail_candidates": [
-            {
-                "start": 35.0,
-                "end": 40.0,
-                "chinese_probability": 0.94,
-                "primary_text": "拟太环境",
-                "candidate_text": "拟态环境",
-                "decision": "replaced",
-                "reason": "hotword_recovered",
-                "primary_word_probability": 0.62,
-                "candidate_word_probability": 0.91,
-                "primary_log_probability": -0.85,
-                "candidate_log_probability": -0.62,
-                "recovered_hotwords": ["拟态"],
-            }
-        ],
-        "language_regions": [
-            {
-                "start": 25.0,
-                "end": 31.5,
-                "top_language": "en",
-                "top_probability": 0.91,
-                "english_probability": 0.91,
-                "chinese_probability": 0.04,
-                "primary_text": "第一遍文本",
-                "candidate_text": "This is an English candidate.",
-                "decision": "replaced",
-                "reason": None,
-            }
-        ],
+        "recognition_strategy": "stable_primary",
         "hotword_audit": {
             "term_count": 2,
             "matched_count": 1,
@@ -835,7 +753,10 @@ def test_qwen_language_term_carrier_round_trips_through_strict_v1():
     assert payload["data"]["quality_diagnostics"]["language_probability"] is None
     assert payload["data"]["quality_diagnostics"]["hotword_audit"]["matched_terms"] == ["拟态"]
 
-    for invalid_metrics in ({"max_temperature": None}, {"supported": False}):
+    for invalid_metrics in (
+        {"max_temperature": None}, {"supported": False}, {"language_regions": []},
+        {"detail_candidates": []}, {"secondary_pass_count": 1},
+    ):
         invalid = json.loads(json.dumps(payload))
         invalid["data"]["quality_diagnostics"].update(invalid_metrics)
         with pytest.raises(ProtocolValidationError):

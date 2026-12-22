@@ -3,9 +3,10 @@ type: knowledge
 status: active
 kind: module
 importance: high
-updated: 2026-11-11
+updated: 2026-12-22
 topic: python-transcription-core
 source_logs:
+  - "[[日志/2026-12-22-Whisper更名与Qwen单引擎接管]]"
   - "[[日志/2026-11-11-Qwen触顶自动拆窗与双视频验收]]"
   - "[[日志/2026-10-31-输出安全诊断语义与持续集成]]"
   - "[[日志/2026-09-28-公共契约与后端生命周期维护]]"
@@ -22,29 +23,10 @@ supersedes: null
 
 ## 职责
 
-- Qwen 单窗满 token 预算且无 EOS 时，通过内部专用异常二分该原始样本区间并依次重试；对齐文字／真实时间戳／完整性校验失败用内部 `AlignmentError` 复用同一套有界重试，不改变校验条件或伪造时间戳。成功子窗分别对齐并保留绝对时间，只有成功窗口更新语言。最小子窗 1 秒、最多 5 层，穷尽时明确失败，不输出截断文本。每次尝试恢复线程状态后才递归或 yield，并保留取消检查；普通推理／对齐异常不重试。默认窗口和 token 预算不变，真实验收见 [[日志/2026-11-11-Qwen触顶自动拆窗与双视频验收]]。
+- `domain/models.py` 定义两档 Qwen3-ASR 和共享 ForcedAligner。`domain/presets.py` 定义四预设，`domain/parameters.py` 约束 13 个参数。模型与预设变更分别运行 `tools/codegen/generate_model_catalog.py` 与 `generate_preset_catalog.py`。
+- `application/transcribe.py` 只编排一次识别、后处理和输出。`domain/quality.py` 记录语言与热词审计，v1 兼容占位数字不能解释为评估。`domain/postprocess/` 保持纯文本规则。
+- `infrastructure/engines.py` 提供工厂，Qwen 适配器通过本机 Transformers 加载。设备由 PyTorch 解析，任务提交时冻结。模型和对齐器可复用，VAD 复用独立的 CPU 会话。VAD 首次导入及推理前后恢复 Torch 线程设置。
+- PyAV 直接解码单声道 16 kHz 音频，Silero 序列模型返回语音区间。默认 30 秒窗口、440 token。到达预算无 EOS 或对齐校验失败时，优先沿中点附近至少 80 毫秒的低能量停顿拆窗，无合适停顿则取中点。子窗至少一秒，最多五层。保留原始偏移与取消语义，重试耗尽时明确失败。
+- SRT 通过 ForcedAligner 获取字词边界。相邻短句在行数、宽度和时长允许时合并，冲突按毫秒级调整。密集语音优先保留文本和顺序。TXT、MD 无对齐需求时不加载对齐器。
 
-- `models.py` 的 `decoding_diagnostics` 表达模型是否提供 Whisper 解码指标，由现有生成器投影。`quality.py` 对 Qwen 保留语言／术语共用的 v1 兼容载体，但数字占位不代表评估；`transcribe.py` 共享 CLI／Worker 进度明确说明未提供指标。Whisper 的真实复核、回退和零值语义保留。
-
-- `domain/execution.py` 统一后端中立 `HardwareInfo`；硬件工厂通过 `BackendHardwareDetector` 表达共同接口。Qwen 单窗识别、对齐与线程作用域分别维护；Windows 推理依赖加载前统一初始化 CUDA。Worker 空闲释放以计时器代次拒绝过期回调。
-
-- `domain/contracts.py` 定义请求、Preset、结果和进度契约。
-- `domain/models.py` 是模型身份、能力和仓库映射的唯一注册表。
-- `domain/presets.py` 是四个 preset 的唯一注册表。
-- `domain/postprocess/`、`detail_review.py`、`mixed_language.py`、`quality.py` 负责纯文本、片段质量和候选复核规则。
-- `application/transcribe.py` 是单文件/批量转录的统一编排入口；混合语言和中文细节复核位于 `application/recognition_passes.py`。
-- `infrastructure/engines.py` 选择适配器；`whisper_engine.py` 保留 faster-whisper，`qwen_engine.py` 接入原生 Transformers Qwen3-ASR 和 ForcedAligner。媒体窗口、原始偏移、片段契约与后处理／输出流程共用；见 [[决策/ADR-006-多后端本地识别与Qwen适配]]。
-
-## 修改规则
-
-新增模型先改 `domain/models.py`，再运行 `tools/codegen/generate_model_catalog.py` 更新 Web/Rust 投影；新增 preset 先改注册表和契约测试，再运行 `tools/codegen/generate_preset_catalog.py` 更新 Web 投影。新增后处理必须保持纯函数，不访问磁盘、Qt 或 CTranslate2。不要通过新增脚本复制转录主流程。
-
-## 四预设旁白校准
-
-2026-09-26 按用户授权，四预设统一 VAD threshold 0.05、静音等待 2000 ms、边缘补齐 600 ms，并关闭前文续写；模型校准与后处理仍由原事实源维护。配乐旁白漏句来自 VAD 解码前过滤，调整后本次 302 字符参考的 CER 从 12.58% 降为 2.32%，32 个遗漏字全部恢复；同音词与纯音乐幻觉仍有边界，真实验证仅覆盖 Turbo。
-
-必须显式传递继承窗口 30 秒，避免常驻模型的 FeatureExtractor 保留前任务的自定义 chunk_length。用户覆盖继续优先，不自动清空。复验说明见 `docs/development/transcription_calibration.md` 和 [[日志/2026-09-26-校准四预设并修复配乐旁白漏识别]]。
-
-## 入口
-
-`src/whisper_subtitle/`、`docs/development/extension_guide.md`、`tests/test_registry.py`、`tests/test_presets.py`。
+架构缘由见 [[决策/ADR-007-Whisper独立产品与Qwen推理边界]]。旧模型的旁白校准结果不能用于评估当前模型。真实数据由 `tests/benchmark` 记录。

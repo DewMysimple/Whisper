@@ -1,4 +1,4 @@
-"""Unit tests for benchmark aggregation without loading a Whisper model."""
+"""Unit tests for benchmark aggregation without loading an ASR model."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def test_parse_args_requires_at_least_three_runs_per_phase():
 def test_parse_args_keeps_canonical_default_and_accepts_candidate_output():
     assert parse_args([]).output == BASELINE_PATH
     assert str(parse_args(["--output", "candidate.json"]).output) == "candidate.json"
-    assert parse_args([]).cli.name == "whisper-subtitle.exe"
+    assert parse_args([]).cli.name == "whisper.exe"
     assert str(parse_args(["--cli", "candidate.exe"]).cli) == "candidate.exe"
 
 
@@ -75,8 +75,8 @@ def test_build_preset_result_separates_cold_and_warm_measurements():
         }
         return {
             "preset_id": "en_v1",
-            "entrypoint": "whisper-subtitle transcribe --preset en",
-            "model": "Whisper Large-V3-Turbo",
+            "entrypoint": "whisper transcribe --preset en",
+            "model": "Qwen3-ASR 1.7B",
             "params": {"language": "en"},
             "postprocess": "无",
             "output": {"path": "golden.txt", "bytes": 1, "sha256": "ABC"},

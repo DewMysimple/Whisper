@@ -25,7 +25,7 @@ describe('input task preview', () => {
       },
     ];
 
-    const preview = createInputTaskPreview(inputs, 'cn2', 'large-v3-turbo');
+    const preview = createInputTaskPreview(inputs, 'cn2', 'qwen3-asr-1.7b');
 
     expect(preview).toMatchObject({
       id: INPUT_TASK_PREVIEW_ID,
@@ -68,7 +68,7 @@ describe('input task preview', () => {
         },
       ],
       'cn2',
-      'large-v3-turbo',
+      'qwen3-asr-1.7b',
     );
     expect(preview).toMatchObject({
       sourceCount: 3,
@@ -79,6 +79,6 @@ describe('input task preview', () => {
   });
 
   it('leaves the previous task monitor untouched when no new inputs exist', () => {
-    expect(createInputTaskPreview([], 'en_v1', 'large-v3-turbo')).toBeNull();
+    expect(createInputTaskPreview([], 'en_v1', 'qwen3-asr-1.7b')).toBeNull();
   });
 });

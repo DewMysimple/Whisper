@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from release_fixtures import write_model_asset, write_standard_models
+
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_TOOLS = ROOT / "tools" / "release"
@@ -44,15 +46,15 @@ def test_tauri_development_uses_loopback_vite_and_release_keeps_static_assets():
 
     assert web_package["scripts"]["dev"] == "vite"
     assert root_package["scripts"]["web:dev"].endswith(
-        "--filter @whisper-subtitle/web dev"
+        "--filter @whisper/web dev"
     )
     assert root_package["scripts"]["desktop:dev"].endswith(
-        "--filter @whisper-subtitle/desktop tauri dev"
+        "--filter @whisper/desktop tauri dev"
     )
     assert root_package["scripts"]["dev"] == "corepack pnpm desktop:dev"
     assert "pnpm build" not in root_package["scripts"]["desktop:dev"]
     assert tauri["build"] == {
-        "beforeDevCommand": "corepack pnpm --filter @whisper-subtitle/web dev",
+        "beforeDevCommand": "corepack pnpm --filter @whisper/web dev",
         "devUrl": "http://127.0.0.1:1420",
         "frontendDist": "../../web/dist",
     }
@@ -82,15 +84,17 @@ def test_release_config_uses_external_offline_prerequisites_with_bounded_resourc
     hooks = (
         ROOT / "apps/desktop/src-tauri/windows/installer-hooks.nsh"
     ).read_text(encoding="utf-8")
-    assert '$EXEDIR\\_internal\\models\\large-v3-turbo\\model.bin' in hooks
+    from whisper_subtitle.domain.models import ASSETS_BY_ID
+
+    for asset in ASSETS_BY_ID:
+        assert f'$EXEDIR\\_internal\\models\\{asset}\\*.safetensors' in hooks
+        assert f'RMDir /r "$INSTDIR\\_internal\\models\\{asset}"' in hooks
     assert (
         '$EXEDIR\\_internal\\distribution\\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
         in hooks
     )
     assert "ExecWait" in hooks
-    assert '$INSTDIR\\_internal\\models\\large-v3-turbo' in hooks
     assert "NSIS_HOOK_PREUNINSTALL" in hooks
-    assert 'RMDir /r "$INSTDIR\\_internal\\models\\large-v3-turbo"' in hooks
 
 
 def test_worker_bundle_is_onedir_and_release_has_no_legacy_gui_dependency():
@@ -100,14 +104,17 @@ def test_worker_bundle_is_onedir_and_release_has_no_legacy_gui_dependency():
     build_requirements = (RELEASE_TOOLS / "requirements-build.txt").read_text(encoding="utf-8")
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "COLLECT(" in spec
-    assert 'excludes += ["torch", "transformers"]' in spec
-    assert 'WHISPER_SUBTITLE_BUNDLE_QWEN' in spec
-    assert '[switch]$WhisperOnly' in build_script
+    assert "transformers.models.qwen3_asr" in spec
+    assert 'silero_vad_16k_sequence.onnx' in spec
+    assert '[switch]$WhisperOnly' not in build_script
+    runtime = (RELEASE_TOOLS / "requirements-worker.txt").read_text(encoding="utf-8")
+    for retired in ("faster-whisper", "faster_whisper", "ctranslate2", "nvidia-cublas-cu12"):
+        assert retired not in spec + runtime + pyproject
     assert 'stage_models.py' in build_script
     assert 'hiddenimports = ["pynvml"]' in spec
     assert 'collect_data_files("rfc3987_syntax", includes=["*.lark"])' in spec
     assert 'pyi-contents-directory _internal/worker/_internal' in spec
-    assert 'name="WhisperSubtitle-CLI"' in spec
+    assert 'name="Whisper-CLI"' in spec
     assert '"tools/release/check_portable_cli.py" $PortableCli' in finish_script
     assert "PyQt5" not in spec
     assert "Move-Item -LiteralPath $WorkerSource" in build_script
@@ -153,9 +160,9 @@ def test_release_output_has_a_shallow_user_facing_layout():
     assert "tools/release/build.ps1" in package["scripts"]["release:build"]
     assert "-IncludeInstaller" not in package["scripts"]["release:build"]
     assert "-IncludeInstaller" in package["scripts"]["release:build:installer"]
-    assert 'Join-Path $DistRoot "WhisperSubtitle"' in assemble_script
-    assert 'Join-Path $DistRoot "WhisperSubtitle.zip"' in assemble_script
-    assert 'Join-Path $ApplicationRoot "WhisperSubtitle.exe"' in assemble_script
+    assert 'Join-Path $DistRoot "Whisper"' in assemble_script
+    assert 'Join-Path $DistRoot "Whisper.zip"' in assemble_script
+    assert 'Join-Path $ApplicationRoot "Whisper.exe"' in assemble_script
     assert 'Join-Path $PortableStage "_internal"' in assemble_script
     assert 'Join-Path $InternalStage "models\\*"' in assemble_script
     assert "Resolve-WebView2Installer" in assemble_script
@@ -165,33 +172,33 @@ def test_release_output_has_a_shallow_user_facing_layout():
     assert "[Security.Cryptography.SHA256]::Create()" in helper
     assert "Get-Sha256 $file" in assemble_script
     assert "Get-FileHash" not in assemble_script
-    assert '"Close the running WhisperSubtitle' in assemble_script
+    assert '"Close the running Whisper' in assemble_script
     assert '-not $_.HasExited' in assemble_script
-    assert "WhisperSubtitle-portable" not in assemble_script
+    assert "Whisper-portable" not in assemble_script
     assert "dist\\release" not in assemble_script
 
 
 def test_portable_zip_contains_folder_contents_without_an_extra_wrapper(tmp_path):
-    source = tmp_path / "WhisperSubtitle"
+    source = tmp_path / "Whisper"
     internal = source / "_internal" / "worker"
     internal.mkdir(parents=True)
-    (source / "WhisperSubtitle.exe").write_bytes(b"desktop")
-    (source / "WhisperSubtitle-CLI.exe").write_bytes(b"cli")
+    (source / "Whisper.exe").write_bytes(b"desktop")
+    (source / "Whisper-CLI.exe").write_bytes(b"cli")
     (source / "使用说明.md").write_text("说明", encoding="utf-8")
     (internal / "worker.exe").write_bytes(b"worker")
-    output = tmp_path / "WhisperSubtitle.zip"
+    output = tmp_path / "Whisper.zip"
 
     module = runpy.run_path(str(RELEASE_TOOLS / "create_portable_archive.py"))
     module["create_archive"](source, output)
 
     with zipfile.ZipFile(output) as archive:
         assert set(archive.namelist()) == {
-            "WhisperSubtitle.exe",
-            "WhisperSubtitle-CLI.exe",
+            "Whisper.exe",
+            "Whisper-CLI.exe",
             "使用说明.md",
             "_internal/worker/worker.exe",
         }
-        assert not any(name.startswith("WhisperSubtitle/") for name in archive.namelist())
+        assert not any(name.startswith("Whisper/") for name in archive.namelist())
 
 
 def test_release_powershell_sources_are_safe_for_windows_powershell_5():
@@ -225,13 +232,10 @@ def test_release_manifest_verification_checks_complete_tree(tmp_path, monkeypatc
     module = runpy.run_path(str(RELEASE_TOOLS / "generate_release_manifest.py"))
     root = tmp_path / "portable"
     manifest = root / "_internal/release-manifest.json"
-    rows = []
-    for name in ("WhisperSubtitle.exe", "WhisperSubtitle-CLI.exe", "_internal/worker/whisper-subtitle-worker.exe",
-                 "_internal/models/large-v3-turbo/model.bin"):
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"runtime")
-        rows.append({"path": name, "size": path.stat().st_size, "sha256": module["sha256"](path)})
+    _write_portable_runtime(root)
+    write_standard_models(root / "_internal/models")
+    module["generate_manifest"](root, manifest, "0.1.0")
+    rows = json.loads(manifest.read_text(encoding="utf-8"))["files"]
     if change == "corrupt":
         (root / rows[0]["path"]).write_bytes(b"changed")
     elif change == "missing":
@@ -242,34 +246,32 @@ def test_release_manifest_verification_checks_complete_tree(tmp_path, monkeypatc
         rows[0]["path"] = "../outside.exe"
     elif change == "duplicate":
         rows.append(rows[0].copy())
-    manifest.write_text(json.dumps({"schemaVersion": 1, "product": "WhisperSubtitle", "files": rows}))
+    manifest.write_text(json.dumps({"schemaVersion": 1, "product": "Whisper", "files": rows}))
     monkeypatch.chdir(tmp_path)
     if change == "unchanged":
-        assert module["verify_manifest"](Path("portable"), Path("portable/_internal/release-manifest.json")) == 5
+        assert module["verify_manifest"](Path("portable"), Path("portable/_internal/release-manifest.json")) == len(rows) + 1
     else:
         with pytest.raises((ValueError, FileNotFoundError)):
             module["verify_manifest"](root, manifest)
 
 
-def _write_model_asset(model_root, model_id):
-    from whisper_subtitle.domain.models import ASSETS_BY_ID
-
-    definition = ASSETS_BY_ID[model_id]
-    target = model_root / model_id
-    target.mkdir(parents=True)
-    for name in definition.required_files:
-        (target / name).write_bytes(b"artifact")
-    if definition.config_model_type:
-        (target / "config.json").write_text(json.dumps({
-            "model_type": definition.config_model_type,
-            "architectures": [definition.config_architecture],
-        }))
-        (target / "model.safetensors").write_bytes(b"weights")
-    return target
+@pytest.mark.parametrize("package", [
+    "onnxruntime/transformers/models/whisper", "transformers/models/whisper",
+    "faster_whisper", "ctranslate2",
+])
+def test_new_release_rejects_retired_asr_runtime_files(tmp_path, package):
+    module = runpy.run_path(str(RELEASE_TOOLS / "generate_release_manifest.py"))
+    root = tmp_path / "portable"
+    _write_portable_runtime(root)
+    retired = root / "_internal/worker/_internal" / package
+    retired.mkdir(parents=True)
+    (retired / "convert.py").write_text("pass")
+    with pytest.raises(ValueError, match="Retired ASR package"):
+        module["generate_manifest"](root, root / "_internal/release-manifest.json", "0.1.0")
 
 
 def _write_portable_runtime(root):
-    for name in ("WhisperSubtitle.exe", "WhisperSubtitle-CLI.exe", "_internal/worker/whisper-subtitle-worker.exe",
+    for name in ("Whisper.exe", "Whisper-CLI.exe", "_internal/worker/whisper-worker.exe",
                  "_internal/worker/_internal/shared.dll"):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -285,15 +287,15 @@ def test_selected_manifest_requires_exact_complete_registered_bundles(tmp_path, 
     root = tmp_path / "portable"
     _write_portable_runtime(root)
     model_root = root / "_internal/models"
-    model = _write_model_asset(model_root, "qwen3-asr-1.7b")
+    model = write_model_asset(model_root, "qwen3-asr-1.7b")
     if change != "missing-companion":
-        _write_model_asset(model_root, "qwen3-forced-aligner-0.6b")
+        write_model_asset(model_root, "qwen3-forced-aligner-0.6b")
     if change == "missing-weights":
         (model / "model.safetensors").unlink()
     elif change == "invalid-config":
         (model / "config.json").write_text('{}')
     elif change == "extra-model":
-        _write_model_asset(model_root, "large-v3-turbo")
+        write_model_asset(model_root, "qwen3-asr-0.6b")
     manifest = root / "_internal/release-manifest.json"
     # Hash the complete tree before attaching the explicit selection, so the
     # negative cases exercise catalog validation rather than incidental hashes.
@@ -308,7 +310,7 @@ def test_selected_manifest_requires_exact_complete_registered_bundles(tmp_path, 
     manifest.write_text(json.dumps(payload), encoding="utf-8")
     if change == "unchanged":
         assert module["verify_manifest"](root, manifest) == len(payload["files"]) + 1
-        assert not (model_root / "large-v3-turbo").exists()
+        assert not (model_root / "qwen3-asr-0.6b").exists()
     else:
         with pytest.raises((ValueError, FileNotFoundError)):
             module["verify_manifest"](root, manifest)
@@ -319,7 +321,7 @@ def test_selected_manifest_can_share_one_catalog_companion(tmp_path):
     root = tmp_path / "portable"
     _write_portable_runtime(root)
     for model in ("qwen3-asr-1.7b", "qwen3-asr-0.6b", "qwen3-forced-aligner-0.6b"):
-        _write_model_asset(root / "_internal/models", model)
+        write_model_asset(root / "_internal/models", model)
     manifest = root / "_internal/release-manifest.json"
     selected = ["qwen3-asr-1.7b", "qwen3-asr-0.6b"]
     module["generate_manifest"](root, manifest, "0.1.0", selected)
@@ -330,14 +332,13 @@ def test_selected_manifest_can_share_one_catalog_companion(tmp_path):
 
 def _selected_release_fixture(tmp_path):
     module = runpy.run_path(str(RELEASE_TOOLS / "prepare_selected_portable.py"))
-    source = tmp_path / "dist/WhisperSubtitle"
-    stage = tmp_path / "build/release-selected/WhisperSubtitle-qwen3-asr-1.7b"
+    source = tmp_path / "dist/Whisper"
+    stage = tmp_path / "build/release-selected/Whisper-qwen3-asr-1.7b"
     _write_portable_runtime(source)
     (source / "使用说明.md").write_text(
         (RELEASE_TOOLS / "user_guide.zh-CN.md").read_text(encoding="utf-8"), encoding="utf-8",
     )
-    for model in ("large-v3-turbo", "qwen3-asr-1.7b", "qwen3-asr-0.6b", "qwen3-forced-aligner-0.6b"):
-        _write_model_asset(source / "_internal/models", model)
+    write_standard_models(source / "_internal/models")
     module["generate_manifest"](source, source / module["MANIFEST"], "0.1.0")
     return module, source, stage
 
@@ -359,8 +360,8 @@ def test_selected_portable_preserves_source_and_reuses_only_intact_stage(tmp_pat
     guide = (stage / "使用说明.md").read_text(encoding="utf-8")
     assert "首次启动请在“模型与参数”中选择“Qwen3-ASR 1.7B”" in guide
     assert "Qwen3-ASR 提供 1.7B 和 0.6B 两档" not in guide
-    assert "WhisperSubtitle-qwen3-asr-1.7b.zip" in guide
-    assert "`WhisperSubtitle.zip`" not in guide
+    assert "Whisper-qwen3-asr-1.7b.zip" in guide
+    assert "`Whisper.zip`" not in guide
     manifest = json.loads((stage / module["MANIFEST"]).read_text(encoding="utf-8"))
     assert manifest["modelIds"] == ["qwen3-asr-1.7b"]
     monkeypatch.setattr(module["shutil"], "copy2", lambda *_: pytest.fail("intact stage should be reused"))
@@ -381,7 +382,7 @@ def test_selected_portable_refuses_unowned_or_unverified_paths_without_removing_
         (stage / module["MARKER"]).write_text(json.dumps(marker), encoding="utf-8")
         module["generate_manifest"](stage, stage / module["MANIFEST"], "0.1.0", ["qwen3-asr-1.7b"])
     elif change == "corrupt-source":
-        (source / "WhisperSubtitle.exe").write_bytes(b"changed")
+        (source / "Whisper.exe").write_bytes(b"changed")
     elif change == "outside-stage":
         stage = tmp_path / "unrelated"
     elif change == "source-stage":
@@ -405,3 +406,18 @@ def test_selected_portable_rejects_linked_stage_ancestor(tmp_path):
         module["prepare_selected_portable"](source, stage, "qwen3-asr-1.7b", repository_root=tmp_path)
     assert stage.is_symlink()
     assert not list(target.iterdir())
+
+@pytest.mark.parametrize("change", ["partial", "unexpected"])
+def test_standard_manifest_rejects_incomplete_or_unexpected_models(tmp_path, change):
+    module = runpy.run_path(str(RELEASE_TOOLS / "generate_release_manifest.py"))
+    _write_portable_runtime(tmp_path)
+    model_root = tmp_path / "_internal/models"
+    write_standard_models(model_root)
+    if change == "partial":
+        (model_root / "qwen3-asr-0.6b/model.safetensors").unlink()
+    else:
+        (model_root / "unknown-model").mkdir()
+    manifest = tmp_path / "_internal/release-manifest.json"
+    module["generate_manifest"](tmp_path, manifest, "0.1.0")
+    with pytest.raises((ValueError, FileNotFoundError)):
+        module["verify_manifest"](tmp_path, manifest)

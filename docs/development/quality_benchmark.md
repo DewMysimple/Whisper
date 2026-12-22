@@ -9,11 +9,11 @@ python -m tests.benchmark.run_quality_benchmark --model-dir models/huggingface -
 python -m tests.benchmark.run_quality_benchmark --model-dir models/huggingface --output-dir tests/benchmark/runs/quality-after --baseline tests/benchmark/runs/quality-before/quality.json
 ```
 
-每次使用新的输出目录，拒绝覆盖旧结果。可用 `--models large-v3-turbo qwen3-asr-1.7b` 限定模型，`--worker-executable` 验收冻结 Worker。运行全程离线，所有输出写入显式目录，原媒体和旧 golden 只读。
+每次使用新的输出目录，拒绝覆盖旧结果。可用 `--models qwen3-asr-0.6b qwen3-asr-1.7b` 限定模型，`--worker-executable` 验收冻结 Worker。运行全程离线，所有输出写入显式目录，原媒体和旧 golden 只读。
 
 Windows 控制台运行既有后端验收时先设置 `$env:PYTHONIOENCODING='utf-8'`，避免控制台GBK不能输出Worker诊断中的字符。
-`python -m tests.benchmark.run_backend_validation --output-dir tests/benchmark/runs/<new-run> --model-dir models/huggingface --worker-executable dist/WhisperSubtitle/_internal/worker/whisper-subtitle-worker.exe --qwen-first --cancel-qwen`
-会在原模型切换／golden检查后额外执行三次Qwen取消及下一次正常任务，正常退出必须等待Windows进程HANDLE完成。
+`python -m tests.benchmark.run_backend_validation --output-dir tests/benchmark/runs/<new-run> --model-dir models/huggingface --worker-executable dist/Whisper/_internal/worker/whisper-worker.exe --cancel-qwen`
+会在两档 Qwen 切换和中文 golden 检查后执行三次取消及下一次正常任务。正常退出须等待 Windows 进程 HANDLE 完成。
 
 ## 语料及参考
 
@@ -46,7 +46,7 @@ Windows 控制台运行既有后端验收时先设置 `$env:PYTHONIOENCODING='ut
 python -m tests.benchmark.run_worker_gpu_validation --model-dir models/huggingface --model-id qwen3-asr-1.7b --repeat-cn 2 --output-dir tests/benchmark/runs/task-timing-after
 ```
 
-`request_to_observed_event_seconds` 从发送启动命令算起，包含调用方至 Worker 的传输时间。`task.queued` 表示真实受理，`first_segment_progress` 是首次收到非零媒体片段进度。新 Worker 另在 stderr 中记录每个成功文件的 `transcription.file`，以请求和任务 ID 关联。`first_nonempty_segment_seconds` 从调用推理引擎到第一段非空文本交给应用层，`inference_seconds` 包含解码、VAD、推理、对齐和实际执行的二次识别。`inference_rtf` 用该值除以已知媒体时长。`retry_attempts` 与生成、对齐耗时重叠，`audio_decode` 和 `alignment` 分别含调用内触发的依赖或对齐模型首次加载。Qwen 的 `first_generate_host` 和 `later_generate_host` 是生成调用的主机墙钟时间，生成结果的解析与剩余回读计入 `decode_generated`。`selected_window_seconds` 含 VAD 留白，关闭 VAD 时覆盖整个媒体。
+`request_to_observed_event_seconds` 从发送启动命令算起，包含调用方至 Worker 的传输时间。`task.queued` 表示真实受理，`first_segment_progress` 是首次收到非零媒体片段进度。新 Worker 另在 stderr 中记录每个成功文件的 `transcription.file`，以请求和任务 ID 关联。`first_nonempty_segment_seconds` 从调用推理引擎到第一段非空文本交给应用层，`inference_seconds` 包含解码、VAD、推理、对齐和必要的拆窗重试。`inference_rtf` 用该值除以已知媒体时长。`retry_attempts` 与生成、对齐耗时重叠，`audio_decode` 和 `alignment` 分别含调用内触发的依赖或对齐模型首次加载。Qwen 的 `first_generate_host` 和 `later_generate_host` 是生成调用的主机墙钟时间，生成结果的解析与剩余回读计入 `decode_generated`。`selected_window_seconds` 含 VAD 留白，关闭 VAD 时覆盖整个媒体。
 
 小批量试验以同一个驻留 Qwen 实例交替运行 1／2／4，在每次完整文件测量的两端同步 CUDA，记录显存峰值、文本参考误差和输出哈希。生成语料来自仓库原有 WAV 的重复组合，`--srt` 打开真实对齐并汇总字幕结构。桌面和 CLI 使用串行窗。
 

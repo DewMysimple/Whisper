@@ -21,29 +21,28 @@ binaries = []
 # pynvml is imported dynamically by the performance sampler. PyInstaller cannot
 # discover that import from static analysis, so the frozen Worker must declare it.
 hiddenimports = ["pynvml"]
+# Silero needs the inference runtime. Its PyInstaller hook collects provider
+# DLLs without bundling the offline model converters and benchmark scripts.
+hiddenimports += ["onnxruntime"]
 hiddenimports += ["anyio._backends._asyncio"]
-bundle_qwen = os.environ.get("WHISPER_SUBTITLE_BUNDLE_QWEN") == "1"
-excludes = ["tkinter", "pytest", "torchvision", "torchaudio", "librosa", "numba", "scipy", "sklearn"]
-if bundle_qwen:
-    for package in ("transformers.models.qwen3_asr", "transformers.models.qwen3"):
-        hiddenimports += collect_submodules(package)
-    hiddenimports += ["torch", "transformers", "safetensors.torch"]
-    # Transformers inspects source files to construct lazy import maps.
-    datas += collect_data_files("transformers", include_py_files=True)
-    for distribution in ("torch", "transformers", "safetensors", "regex", "tqdm", "packaging", "pyyaml"):
-        datas += copy_metadata(distribution)
-else:
-    excludes += ["torch", "transformers"]
+excludes = ["tkinter", "pytest", "torchvision", "torchaudio", "librosa", "numba", "scipy", "sklearn",
+            "transformers.models.whisper", "onnxruntime.transformers"]
+for package in ("transformers.models.qwen3_asr", "transformers.models.qwen3"):
+    hiddenimports += collect_submodules(package)
+hiddenimports += ["torch", "transformers", "safetensors.torch", "silero_vad.sequence_vad", "silero_vad.data"]
+# Transformers inspects source files to construct lazy import maps.
+datas += collect_data_files("transformers", include_py_files=True, excludes=["models/whisper"])
+datas += collect_data_files("silero_vad", includes=["data/silero_vad_16k_sequence.onnx"])
+for distribution in ("torch", "transformers", "safetensors", "regex", "tqdm", "packaging", "pyyaml",
+                     "silero-vad", "onnxruntime", "numpy", "av"):
+    datas += copy_metadata(distribution)
 
 for distribution in (
     "mcp",
     "whisper_subtitle",
-    "faster-whisper",
-    "ctranslate2",
     "tokenizers",
     "huggingface-hub",
     "nvidia-ml-py",
-    "nvidia-cublas-cu12",
     "opencc",
 ):
     try:
@@ -52,12 +51,8 @@ for distribution in (
         pass
 
 for package in (
-    "faster_whisper",
-    "ctranslate2",
     "av",
-    "onnxruntime",
     "tokenizers",
-    "nvidia.cublas",
     "opencc",
 ):
     package_datas, package_binaries, package_hiddenimports = collect_all(package)
@@ -85,7 +80,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="whisper-subtitle-worker",
+    name="whisper-worker",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -102,7 +97,7 @@ exe = EXE(
 # bootloader to the portable root, so give it the corresponding relative path.
 cli = EXE(
     pyz, a.scripts, [("pyi-contents-directory _internal/worker/_internal", "", "OPTION")],
-    contents_directory=".", exclude_binaries=True, name="WhisperSubtitle-CLI",
+    contents_directory=".", exclude_binaries=True, name="Whisper-CLI",
     console=True, upx=False, version=str(RELEASE_TOOLS / "windows_version_info.txt"),
 )
 coll = COLLECT(
@@ -113,5 +108,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="whisper-subtitle-worker",
+    name="whisper-worker",
 )

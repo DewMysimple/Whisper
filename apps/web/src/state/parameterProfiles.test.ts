@@ -10,20 +10,20 @@ import {
 describe('model and preset parameter profiles', () => {
   it('isolates overrides across both model and preset dimensions', () => {
     let profiles = {};
-    profiles = withProfileOverrides(profiles, 'large-v3-turbo', 'en_v1', {
-      beam_size: 7,
-      temperature: 0,
+    profiles = withProfileOverrides(profiles, 'qwen3-asr-1.7b', 'en_v1', {
+      chunk_length: 7,
+      min_silence_duration_ms: 0,
     });
-    profiles = withProfileOverrides(profiles, 'large-v3', 'en_v1', {
-      beam_size: 9,
+    profiles = withProfileOverrides(profiles, 'qwen3-asr-0.6b', 'en_v1', {
+      chunk_length: 9,
     });
 
-    expect(profileOverrides(profiles, 'large-v3-turbo', 'en_v1')).toEqual({
-      beam_size: 7,
-      temperature: 0,
+    expect(profileOverrides(profiles, 'qwen3-asr-1.7b', 'en_v1')).toEqual({
+      chunk_length: 7,
+      min_silence_duration_ms: 0,
     });
-    expect(profileParameters(profiles, 'large-v3', 'en_v1').beam_size).toBe(9);
-    expect(profileParameters(profiles, 'large-v3-turbo', 'en_v2').beam_size).toBe(5);
+    expect(profileParameters(profiles, 'qwen3-asr-0.6b', 'en_v1').chunk_length).toBe(9);
+    expect(profileParameters(profiles, 'qwen3-asr-1.7b', 'en_v2').chunk_length).toBe(30);
   });
 
   it('keeps line breaks, removes invalid controls and enforces 4000 Unicode characters', () => {
@@ -34,15 +34,11 @@ describe('model and preset parameter profiles', () => {
     expect(Array.from(normalized)).toHaveLength(4000);
   });
 
-  it('keeps translation only for the Large V3 English profiles', () => {
-    const full = withProfileOverrides({}, 'large-v3', 'en_v2', { task: 'translate' });
-    const turbo = withProfileOverrides({}, 'large-v3-turbo', 'en_v2', {
-      task: 'translate',
+  it('rejects unsupported parameters and language codes', () => {
+    const profiles = withProfileOverrides({}, 'qwen3-asr-1.7b', 'en_v2', {
+      language: 'he',
+      ...{ task: 'translate' },
     });
-    const chinese = withProfileOverrides({}, 'large-v3', 'cn2', { task: 'translate' });
-
-    expect(profileOverrides(full, 'large-v3', 'en_v2').task).toBe('translate');
-    expect(profileOverrides(turbo, 'large-v3-turbo', 'en_v2').task).toBeUndefined();
-    expect(profileOverrides(chinese, 'large-v3', 'cn2').task).toBeUndefined();
+    expect(profiles).toEqual({});
   });
 });

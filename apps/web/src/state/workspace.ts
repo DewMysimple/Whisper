@@ -31,7 +31,7 @@ import type {
   WorkerEnvironment,
 } from '../contracts/desktop';
 import { getPreset } from '../data/presets';
-import { supportsParameter, supportsLanguage } from '../data/models';
+import { isModelId, alignmentProblem, supportsParameter, supportsLanguage } from '../data/models';
 import { getSubtitlePreset } from '../data/subtitlePresets';
 import {
   applyAppearancePreferences,
@@ -57,23 +57,21 @@ import {
   DEFAULT_RECOGNITION_STRATEGY,
   profileOverrides,
   profileParameters,
-  translationTaskSupported,
   withProfileOverrides,
   type ParameterProfiles,
-  type RecognitionStrategyProfiles,
 } from './parameterProfiles';
 import { parseWindowsClipboardPaths } from './clipboardPaths';
 import type { TaskDateRange, TaskFilter } from './taskHistory';
 import { handleWorkspaceEvent } from './workspaceEvents';
 import {
   activeTaskId,
+  hasReusableDraft,
   canResumeTask,
   isAbnormalTask,
   taskOutputPaths,
   auditMediaOutputs,
 } from './workspaceTaskState';
 import {
-  draftHasUnsupportedTranslation,
   errorMessage,
   isAllOutputsSkipped,
   normalizeDraft,
@@ -217,8 +215,8 @@ const INITIAL_TASKS: TaskSnapshot[] = [
       modelId: DEFAULT_MODEL_ID,
       basePresetId: 'en_v1',
       profileMode: 'transcript',
-      overrides: { beam_size: 8 },
-      effectiveParameters: { ...getPreset('en_v1').parameters, beam_size: 8 },
+      overrides: { chunk_length: 24 },
+      effectiveParameters: { ...getPreset('en_v1').parameters, chunk_length: 24 },
       subtitleParameters: { ...getSubtitlePreset('en_v1').subtitleParameters },
       output: {
         mode: 'compatibility',
@@ -266,7 +264,6 @@ export interface WorkspaceState {
   overrides: Partial<EditableParameters>;
   parameterProfiles: ParameterProfiles;
   recognitionStrategy: RecognitionStrategy;
-  recognitionStrategyProfiles: RecognitionStrategyProfiles;
   subtitleParameters: SubtitleParameters;
   subtitleOverrides: Partial<SubtitleParameters>;
   output: OutputPolicy;
@@ -407,7 +404,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   overrides: {},
   parameterProfiles: {},
   recognitionStrategy: DEFAULT_RECOGNITION_STRATEGY,
-  recognitionStrategyProfiles: {},
   subtitleParameters: { ...getSubtitlePreset('en_v1').subtitleParameters },
   subtitleOverrides: {},
   output: {
@@ -777,7 +773,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
   setParameter: (key, value) => {
     const normalized =
-      typeof value === 'string' && ['initial_prompt', 'hotwords', 'prefix'].includes(key)
+      typeof value === 'string' && ['initial_prompt', 'hotwords'].includes(key)
         ? value.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim()
         : value;
     if (!isParameterValue(key, normalized)) return;
@@ -787,18 +783,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       (key === 'language' && !supportsLanguage(state.selectedModelId, normalized))
     )
       return;
-    if (
-      key === 'task' &&
-      value === 'translate' &&
-      !translationTaskSupported(state.selectedModelId, state.selectedPresetId)
-    )
-      return;
     const base = getPreset(state.selectedPresetId, state.selectedModelId).parameters;
     const overrides = { ...state.overrides, [key]: normalized };
-    // Keep a fixed zero temperature as an override when the model uses a ladder.
     if (
       sameParameter(normalized, base[key]) ||
-      (['initial_prompt', 'hotwords', 'prefix'].includes(key) && normalized === '')
+      (['initial_prompt', 'hotwords'].includes(key) && normalized === '')
     )
       delete overrides[key];
     const parameterProfiles = withProfileOverrides(
@@ -900,7 +889,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         {},
       ),
       recognitionStrategy: 'stable_primary',
-      recognitionStrategyProfiles: {},
       subtitleParameters: { ...subtitle.subtitleParameters },
       subtitleOverrides: {},
     });
@@ -948,18 +936,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       state.pendingShutdownStart
     )
       return;
-    if (
-      state.parameters.task === 'translate' &&
-      !translationTaskSupported(state.selectedModelId, state.selectedPresetId)
-    ) {
-      set({
-        lastError:
-          state.selectedModelId === 'large-v3-turbo'
-            ? 'Large V3 Turbo 不支持可靠的语音翻译；请切换到 Large V3。'
-            : '当前模型与识别模式组合不支持翻译为英语。',
-      });
-      return;
-    }
     if (state.inputs.some((input) => !input.valid)) {
       set({ lastError: '输入列表中存在无效路径，请移除或重新选择。' });
       return;
@@ -974,6 +950,15 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
     if (state.hostStatus.state !== 'ready') {
       set({ lastError: '本地推理 Worker 尚未就绪。' });
+      return;
+    }
+    const alignmentError = alignmentProblem(
+      state.selectedModelId,
+      state.parameters,
+      state.output.srtEnabled,
+    );
+    if (alignmentError) {
+      set({ lastError: alignmentError });
       return;
     }
     const draft: TranscriptionDraft = {
@@ -1265,13 +1250,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set({ lastError: '该历史任务没有可复用的参数快照。' });
       return;
     }
-    const retryDraftSnapshot = normalizeDraft(task.draft);
-    if (draftHasUnsupportedTranslation(retryDraftSnapshot)) {
-      set({
-        lastError: '该历史任务使用 Large V3 Turbo 翻译，无法保证英语输出；请改用 Large V3。',
-      });
+    if (!hasReusableDraft(task)) {
+      set({ lastError: '旧模型任务仅供查阅，请使用当前模型新建转录。' });
       return;
     }
+    const retryDraftSnapshot = normalizeDraft(task.draft);
     set({ startingTask: true, lastError: null });
     try {
       const inputs = await desktopBridge.inspectPaths(
@@ -1288,7 +1271,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         parameters: { ...retryDraftSnapshot.effectiveParameters },
         overrides: { ...retryDraftSnapshot.overrides },
         recognitionStrategy: DEFAULT_RECOGNITION_STRATEGY,
-        recognitionStrategyProfiles: {},
         parameterProfiles: withProfileOverrides(
           get().parameterProfiles,
           retryDraftSnapshot.modelId,
@@ -1318,8 +1300,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     const clickedAt = performance.now();
     if (get().startingTask || get().pendingOverwrite || get().pendingShutdownStart) return;
     const task = get().tasks.find((item) => item.id === taskId);
-    if (task?.draft === undefined || !canResumeTask(task)) {
-      set({ lastError: '该任务没有可靠的媒体完成清单，无法直接继续。' });
+    if (!task || !hasReusableDraft(task) || !canResumeTask(task)) {
+      set({
+        lastError:
+          task?.draft && !isModelId(task.modelId)
+            ? '旧模型任务无法继续，请使用当前模型新建转录。'
+            : '该任务没有可靠的媒体完成清单，无法直接继续。',
+      });
       return;
     }
     if (get().hostStatus.state !== 'ready') {
@@ -1327,10 +1314,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       return;
     }
     const resumeDraftSnapshot = normalizeDraft(task.draft);
-    if (draftHasUnsupportedTranslation(resumeDraftSnapshot)) {
-      set({
-        lastError: '该历史任务使用 Large V3 Turbo 翻译，无法安全续接；请改用 Large V3 新建任务。',
-      });
+    const alignmentError = alignmentProblem(
+      resumeDraftSnapshot.modelId,
+      resumeDraftSnapshot.effectiveParameters,
+      resumeDraftSnapshot.output.srtEnabled,
+    );
+    if (alignmentError) {
+      set({ lastError: alignmentError });
       return;
     }
     set({ startingTask: true, lastError: null });
@@ -1445,9 +1435,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   setConfigText: (configText) => set({ configText }),
   importConfig: () => {
     try {
-      const preferences = importPreferences(get().configText);
+      let migration: string | null = null;
+      const preferences = importPreferences(get().configText, (message) => {
+        migration = message;
+      });
       applyAppearancePreferences(preferences);
-      set({ ...preferences, lastError: null });
+      set({ ...preferences, lastError: migration });
       persistLater(get);
     } catch (error) {
       set({ lastError: errorMessage(error) });

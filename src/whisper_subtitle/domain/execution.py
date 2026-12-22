@@ -39,10 +39,7 @@ class HardwareInfo:
 
 
 EXECUTION_DEVICES = ("auto", "cuda", "cpu")
-EXECUTION_COMPUTE_TYPES = (
-    "auto", "float16", "float32", "int8", "int8_float16", "int8_float32",
-    "bfloat16", "int8_bfloat16",
-)
+EXECUTION_COMPUTE_TYPES = ("auto", "float16", "float32", "bfloat16")
 EXECUTION_INTEGER_LIMITS = {"device_index": (0, 31), "cpu_threads": (0, 256)}
 
 

@@ -174,7 +174,7 @@ def models():
 
 
 def tools(server):
-    app = FastMCP("WhisperSubtitle", log_level="WARNING")
+    app = FastMCP("Whisper", log_level="WARNING")
 
     @app.tool()
     async def list_models() -> dict[str, Any]:
@@ -265,7 +265,6 @@ def serve(args):
     # Reserve the original pipe for the SDK, including when native libraries print.
     protocol = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    logging.getLogger("faster_whisper").setLevel(logging.WARNING)
     server = Server(args)
     try:
         asyncio.run(run_stdio(tools(server), protocol))

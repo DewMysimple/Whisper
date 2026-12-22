@@ -1,4 +1,4 @@
-"""Pure merging of Whisper-like segments into sentence dictionaries."""
+"""Pure merging of timed segments into sentence dictionaries."""
 
 from __future__ import annotations
 

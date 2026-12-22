@@ -54,6 +54,37 @@ export function RoundedSelect<T extends string>({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const menu = document.getElementById(listboxId);
+    const trigger = triggerRef.current;
+    if (!menu || !trigger) return;
+    const fitMenu = () => {
+      const { top, bottom } = trigger.getBoundingClientRect();
+      const below = window.innerHeight - bottom - 16;
+      const above = top - 16;
+      const upwards = below < 170 && above > below;
+      menu.classList.toggle('opens-up', upwards);
+      menu.style.maxHeight = `min(320px,55vh,${Math.max(100, upwards ? above : below)}px)`;
+    };
+    fitMenu();
+    window.addEventListener('resize', fitMenu);
+    return () => window.removeEventListener('resize', fitMenu);
+  }, [open, listboxId]);
+
+  // A long language menu keeps focus on the combobox. Scroll its active
+  // option into view for keyboard users, without scrolling the workspace.
+  useEffect(() => {
+    if (!open) return;
+    const active = document.getElementById(`${listboxId}-option-${activeIndex}`);
+    const list = active?.parentElement;
+    if (!active || !list) return;
+    const item = active.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    if (item.top < bounds.top) list.scrollTop -= bounds.top - item.top;
+    else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
+  }, [open, activeIndex, listboxId]);
+
   const showOptions = () => {
     const next =
       selectedIndex >= 0 && !options[selectedIndex]?.disabled

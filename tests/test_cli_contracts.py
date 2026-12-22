@@ -64,7 +64,7 @@ def test_transcribe_forwards_preset_input_output_and_exit_code(
     assert observed["request"].output_dir == Path("output folder")
     assert observed["request"].desktop is True
     assert observed["progress_format"] == "jsonl"
-    assert observed["model_id"] == "large-v3-turbo"
+    assert observed["model_id"] == "qwen3-asr-1.7b"
 
 
 def test_legacy_missing_file_progress_and_exit(capsys, tmp_path):
@@ -134,7 +134,7 @@ def test_cli_alias_resolves_to_recorded_preset_parameters(preset_name):
     snapshots = json.loads(PARAMETERS_PATH.read_text(encoding="utf-8"))
     snapshot = snapshots[preset_name]
     preset = derive_preset(
-        CLI_TO_PRESET_ID[preset_name], {}, model_id="large-v3-turbo"
+        CLI_TO_PRESET_ID[preset_name], {}, model_id="qwen3-asr-1.7b"
     )
 
     assert snapshot["preset_id"] == preset.id

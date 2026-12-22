@@ -71,7 +71,7 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=300.0)
     parser.add_argument("--worker-executable", type=Path)
     parser.add_argument("--model-dir", type=Path)
-    parser.add_argument("--model-id", choices=("large-v3-turbo", "qwen3-asr-0.6b", "qwen3-asr-1.7b"))
+    parser.add_argument("--model-id", choices=("qwen3-asr-1.7b", "qwen3-asr-0.6b"))
     parser.add_argument("--repeat-cn", type=int, help="Repeat the same Mandarin task within one process")
     preparation = parser.add_mutually_exclusive_group()
     preparation.add_argument("--preload", action="store_true", help="Measure explicit model.load before the first task")
@@ -79,8 +79,6 @@ def main() -> int:
     args = parser.parse_args()
     if args.repeat_cn is not None and args.repeat_cn < 2:
         parser.error("--repeat-cn requires at least 2 tasks")
-    if args.model_id is not None and args.model_id.startswith("qwen") and args.repeat_cn is None:
-        parser.error("Use --repeat-cn for Qwen Mandarin timing")
     presets = ["cn"] * args.repeat_cn if args.repeat_cn is not None else list(GOLDENS)
     output_dir = args.output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -332,7 +330,7 @@ def main() -> int:
         "worker_sha256": sha256(args.worker_executable) if args.worker_executable else None,
         "worker_pid": ready["data"]["pid"],
         "device": model_ready[0]["data"]["device"],
-        "model_id": args.model_id or "large-v3-turbo",
+        "model_id": args.model_id or "qwen3-asr-1.7b",
         "compute_type": model_ready[0]["data"]["compute_type"],
         "model_loading_events": len(model_loading),
         "model_ready_events": len(model_ready),
